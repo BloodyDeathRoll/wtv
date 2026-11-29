@@ -105,10 +105,13 @@ one channel and one run.
   0.1 s. A step past that part does nothing. Of a window that began 90 minutes
   earlier, mpv took 21 minutes ahead of the picture (784 MB on disk, in 10 s)
   and then read on only as the picture moved.
-- **The 21 minutes are the cache limit.** In both tests mpv stopped reading
-  when its count reached the 32 MiB. With the cache on disk it counts far less
-  than the bytes on disk, so the limit is not 32 MiB of video. The time it
-  gives on a channel with another bit rate or frame rate is not measured.
+- **The 21 minutes are the cache limit.** `demuxer-max-bytes` was 32 MiB. In
+  both tests mpv stopped reading when its own count of the cache ahead of the
+  picture reached 33.6 MB, which is 32 MiB. The file on disk then held 784 MB
+  and 783 MB. So with the cache on disk mpv does not count the video's bytes,
+  and the limit is not 32 MiB of video. The channel of the steps test was not
+  written down. The time the limit gives on a channel with another bit rate or
+  frame rate is not measured.
 - **A paused live stream.** On a channel of 4.9 Mbit/s, mpv read on for
   21 minutes of the pause (783 MB on disk) and then stopped reading. The
   provider left the unread connection open for the 9 minutes that remained of
@@ -161,7 +164,7 @@ timeshift stream followed for longer than the 2 minutes of D4-1.
 |---|---|---|
 | O1 | The pause key on the TV. The remote's play/pause key is used if the remote has one. The remote's keys are not checked yet: the TV streamer could not be reached on 2026-11-29, and P7-1 checks them. On live, OK opens the channel list today, so a remote without that key needs another way | P7-2 |
 | O2 | The longest pause on a channel without an archive, and what happens at the limit: play on by itself, or return to live. The limit comes from the free space and the write speed together (44 MB a minute is 2.6 GB an hour), and a full disk counts as the limit | P8-1 for the TV, D5-1 for the desktop |
-| O3 | Pause on channels without an archive before the long pause is built. If the proof finds that the player holds a paused stream for a few seconds only, these channels may get no pause until Phase 8. Settled for the desktop by D4-1: mpv held 21 minutes on the channel measured, so they get the pause in Phase 4 | P7-2 for the TV |
+| O3 | Pause on channels without an archive before the long pause is built. Desktop: settled by D4-1 (mpv held 21 minutes on the one channel measured), so they get the pause in Phase 4. TV: if P7-1 finds that Media3 holds a paused stream for a few seconds only, these channels may get no pause until Phase 8 | P7-2 for the TV |
 
 ## 4. Work packages
 

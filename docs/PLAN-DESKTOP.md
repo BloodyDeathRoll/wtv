@@ -149,7 +149,7 @@ P8-3). Planned on 2026-11-29.
 | Id | Work package |
 |---|---|
 | D4-1 | Proof, with throwaway code. For mpv it measures the list under Not measured in `docs/PLAN-LIVE-PAUSE.md`: the paused picture's timestamp, steps in a timeshift stream with no end, and how long mpv holds a paused live stream |
-| D4-2 | Pause on every live channel, with Space, the keyboard's play key and the mouse. A click on the live picture pauses and plays, as in films and catch-up; the channel list opens with Enter, or with a click on the channel strip at the bottom (decided on 2026-11-29; until then a click on the picture opened the list). The banner while paused and while behind live, Back to live, and the return to live with a message when the kept part runs out |
+| D4-2 | Pause on every live channel, with Space, the keyboard's play key and the mouse. A click on the live picture pauses and plays, as in films and catch-up; the channel list opens with Enter, or with a click on the channel strip at the bottom (decided on 2026-11-29; before this, a click on the picture opened the list). The banner while paused and while behind live, Back to live, and the return to live with a message when the kept part runs out |
 | D4-3 | Long pause on archive channels. The provider's timeshift stream from the paused picture, exact by timestamp; steps back and forward; a step forward past the newest picture returns to live. A channel change and a hidden window follow the catch-up rules |
 | D4-4 | Release: the desktop builds on the draft release. If the TV's Phase 7 is built by then, the two live screens are compared first |
 
