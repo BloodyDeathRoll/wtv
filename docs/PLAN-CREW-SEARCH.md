@@ -53,8 +53,9 @@ On 2026-11-29, in the WTV database and against TMDB:
   links, the 15 leading actors of each title.
 - 21,561 titles are shown (available, one card each). 18,582 of them have a
   TMDB id.
-- The backfill covers 19,404 TMDB titles: 20,044 rows with a TMDB id, counting
-  the copies of one title.
+- The backfill covers the 19,196 available rows with a TMDB id. That is more
+  than the 18,582 titles shown, because a title the provider lists more than
+  once (its copies, for example HD and 4K) has a row per copy and one card.
 - The TMDB answer the sync requests carries the crew. A movie's `credits` gave
   188 crew members with a job and a department. A series' `aggregate_credits`
   gave 91, each with jobs and an episode count, and `created_by` gave the
@@ -82,7 +83,7 @@ in `docs/PLAN-DESKTOP.md`.
 
 | Id | Work package |
 |---|---|
-| P9-1 | Server: the crew table with the cast table's access rules; the sync saves directors, writers and creators; `search_people` counts them and returns the roles; the one-time backfill of the titles already synced |
+| P9-1 | Server: the crew table with the cast table's access rules; the sync saves directors, writers and creators; `search_people` counts them and returns the roles; the one-time backfill of the titles already synced, which skips a title whose crew is saved |
 | P9-2 | TV: the role tag on people in Search, and the person page with a heading per role. Needs P9-1 |
 | P9-3 | Release: the TV build on the Play internal test track |
 
