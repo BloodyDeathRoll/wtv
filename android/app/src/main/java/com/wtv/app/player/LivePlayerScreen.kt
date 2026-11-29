@@ -243,6 +243,8 @@ fun LivePlayerScreen(
             delay(POSITION_TICK_MS)
         }
     }
+    // Another channel: the message of the one before goes.
+    LaunchedEffect(channel.id) { ranOut = false }
     // How far behind live, by the clock since the first pause: Media3 stops reading a paused stream after 50 s (P7-1).
     LaunchedEffect(behind) {
         while (behind) {
@@ -303,6 +305,11 @@ fun LivePlayerScreen(
             override fun onPlayerError(e: PlaybackException) {
                 error = e.errorCodeName
                 banner = true
+                // Behind live a failed read has no picture to go on from: live again, which shows its own error if any.
+                if (catchup == null && behind) {
+                    liveAgain++
+                    ranOut = true
+                }
             }
         }
         lifecycle.addObserver(observer)
@@ -337,6 +344,9 @@ fun LivePlayerScreen(
         runCatching { firstFocus.requestFocus() }
         true
     }
+
+    // Live at the live picture, on a channel that keeps an archive, with a picture to pause on.
+    fun canPause() = catchup == null && !behind && channel.archiveDays > 0 && player.playbackState == Player.STATE_READY
 
     // Pause and play: catch-up, and live on a channel that keeps an archive. A live channel that has not
     // started has no picture to pause on.
@@ -417,16 +427,16 @@ fun LivePlayerScreen(
                         if (e.repeatCount == 0) {
                             okDown = true
                             okHeld = false
-                        } else if (okDown && !okHeld && (e.isLongPress || e.eventTime - e.downTime >= OK_HELD_MS)) {
+                        } else if (okDown && !okHeld && (e.isLongPress || e.eventTime - e.downTime >= OK_HELD_MS) && canPause()) {
+                            // Only a hold that pauses counts: a slow press elsewhere still opens the list.
                             okHeld = true
-                            if (catchup == null && !behind) toggle()
+                            toggle()
                         }
                         true
                     }
                     AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> toggle().let { true }
                     AndroidKeyEvent.KEYCODE_INFO -> {
-                        if (catchup != null || behind) player.playWhenReady = !player.playWhenReady
-                        bannerAt++
+                        if (catchup != null || behind) toggle() else bannerAt++
                         true
                     }
                     // The remote's own play and pause keys set the state rather than toggle it.
