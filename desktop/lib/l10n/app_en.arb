@@ -245,7 +245,7 @@
   },
   "liveEarlier": "Earlier programmes",
   "liveEarlierHint": "▲  Earlier programmes    ▼  Guide    ◀ ▶  Channels    Enter  Channel list    Space  Pause",
-  "liveGuideHint": "▼  Guide    ◀ ▶  Channels    Enter  Channel list",
+  "liveGuideHint": "▼  Guide    ◀ ▶  Channels    Enter  Channel list    Space  Pause",
   "liveGuide": "Coming up",
   "liveGuideFailed": "The guide could not be loaded",
   "liveNoGuide": "No guide for this channel",
@@ -269,6 +269,7 @@
     }
   },
   "livePauseRanOut": "Back to live: the pause was longer than the app keeps",
+  "livePauseLimit": "Playing on: on this channel a pause lasts up to an hour",
   "liveArchiveFailed": "Earlier programmes could not be loaded",
   "liveNoArchive": "No earlier programmes to play back yet",
   "removeFromWatchlist": "Remove from watchlist",

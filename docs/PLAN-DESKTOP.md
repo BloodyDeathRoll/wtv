@@ -157,8 +157,8 @@ P8-3). Planned on 2026-11-29.
 
 | Id | Work package |
 |---|---|
-| D5-1 | Proof: mpv's disk cache holding a paused live stream, its size on disk and what happens when it is full. It decides O2 of `docs/PLAN-LIVE-PAUSE.md` for the desktop |
-| D5-2 | A paused live stream is kept on the computer's disk, by the method D5-1 proved, up to the O2 limit. What was kept is deleted on a channel change, on leaving the screen, at the limit, and at the app's next start |
+| D5-1 | Proof: mpv's disk cache holding a paused live stream, its size on disk and what happens when it is full. It decides O2 of `docs/PLAN-LIVE-PAUSE.md` for the desktop. Measured on 2026-11-29 (see Measured in D5-1 there); a full disk is not measured yet |
+| D5-2 | A paused live stream is kept on the computer's disk, by the method D5-1 proved, up to the O2 limit of an hour; then the picture plays on by itself. mpv deletes its file as soon as it is made, so nothing stays on disk |
 | D5-3 | Release, as D4-4 |
 
 ### Phase 6 — Search by director and writer

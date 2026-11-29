@@ -548,25 +548,43 @@ void main() {
       expect([engine.opened.length, engine.seeks.length, find.textContaining(en.liveFailed)], [5, 3, findsNothing]);
     });
 
-    testWidgets('no pause on a channel without an archive: Space, the pause key and a click change nothing, '
-        'and the banner offers no pause', (tester) async {
-      await show(tester, start: 1);
+    testWidgets('a pause on a channel without an archive is kept on disk for an hour at most, then plays on by itself', (tester) async {
+      const minute = Duration(minutes: 1);
+      var clock = DateTime.utc(2026, 11, 29, 10);
+      await show(tester, start: 1, now: () => clock);
+      // A live stream is kept while paused; a programme of the archive is not.
+      expect([engine.keeps, engine.stamps.last], [
+        [true],
+        (false, null, null),
+      ]);
+      expect(find.text(en.liveGuideHint), findsOneWidget);
       engine.now((e) {
         e.started = true;
-        e.position = const Duration(minutes: 1);
-        e.newest = const Duration(minutes: 1, seconds: 8);
+        e.position = minute;
+        e.newest = minute + const Duration(seconds: 8);
       });
       await afterBanner(tester);
       await press(tester, LogicalKeyboardKey.space);
-      await press(tester, LogicalKeyboardKey.mediaPause);
-      await press(tester, LogicalKeyboardKey.mediaPlayPause);
-      await tester.tapAt(const Offset(480, 100));
-      await tester.pumpAndSettle();
-      expect([engine.paused, engine.opened.length, find.textContaining('behind live')], [isFalse, 1, findsNothing]);
-      expect([find.text(en.liveGuideHint), find.textContaining('Pause')], [findsOneWidget, findsNothing]);
-      // Left and Right still change channel.
-      await press(tester, LogicalKeyboardKey.arrowRight);
-      expect(engine.opened.last, (_live(1003), 0));
+      expect(engine.paused, isTrue);
+      // 59 minutes on it is still paused.
+      clock = clock.add(minute * 59);
+      await tester.pump(positionTick);
+      expect([engine.paused, find.text(en.livePausedBehind('59:08'))], [isTrue, findsOneWidget]);
+      // At an hour it plays on from the paused picture, and the banner says why, once.
+      clock = clock.add(minute);
+      await tester.pump(positionTick);
+      await tester.pump();
+      expect([engine.paused, engine.opened.length, engine.seeks], [isFalse, 1, isEmpty]);
+      expect([find.text(en.livePauseLimit), find.text(en.liveBehind('1:00:08'))], everyElement(findsOneWidget));
+      await afterBanner(tester);
+      expect(find.text(en.livePauseLimit), findsNothing);
+      // A pause again, while an hour behind, plays on at once: there is no more to keep.
+      await press(tester, LogicalKeyboardKey.space);
+      await tester.pump(positionTick);
+      expect(engine.paused, isFalse);
+      // Back is live again; a catch-up programme, on a channel with one, is not kept.
+      await press(tester, LogicalKeyboardKey.escape);
+      expect([engine.opened.length, engine.keeps.last], [2, isTrue]);
     });
 
     testWidgets('a pause on a channel with an archive goes on from the archive: when the part kept ends, on a step out of it '
@@ -758,6 +776,8 @@ void main() {
       final start = DateTime.fromMillisecondsSinceEpoch((now - 7200) * 1000, isUtc: true).toIso8601String();
       final shifted = 'https://tv.example.com/timeshift/me/secret/60/${start.substring(0, 10)}:${start.substring(11, 13)}-${start.substring(14, 16)}/1001.ts';
       expect(engine.opened.last, (shifted, 0));
+      // Not kept on disk: it can be read again from the archive.
+      expect(engine.keeps.last, isFalse);
       expect([find.text(en.liveCatchup), find.text('Morning show'), find.text(en.liveCatchupHint)], everyElement(findsOneWidget));
 
       // Left and Right move through the programme, not the channels.

@@ -24,20 +24,22 @@ import 'player_screen.dart' show clock;
 /// Enter opens the channel list, Down what is on with the channel's guide.
 /// Back leaves. Nothing is saved.
 ///
-/// Pause, on channels that keep an archive only: without one the engine holds
-/// about a minute of the stream, too short a pause to be of use (decided on
-/// 2026-11-29). Space and the keyboard's play key pause the live picture and
-/// play it again. The picture is then behind live, and the screen works as in
-/// catch-up (below): the banner shows how far behind, Left and Right step,
-/// Enter pauses, and Back returns to live. So does a step forward to the
-/// newest picture.
+/// Pause, on every channel: Space and the keyboard's play key pause the live
+/// picture and play it again. The picture is then behind live, and the screen
+/// works as in catch-up (below): the banner shows how far behind, Left and
+/// Right step, Enter pauses, and Back returns to live. So does a step forward
+/// to the newest picture. While paused the engine keeps the stream on disk.
 ///
-/// Once the picture is [archiveLag] behind live it comes from the provider's
-/// archive of the channel, found by its timestamp: when the part the engine
-/// kept has played to its end, on a step back or out of that part, and when
-/// the window is shown again. Where that cannot be (no guide gives the
-/// provider's clock), the end of the part kept returns to live, and the
-/// banner says so.
+/// On a channel that keeps an archive, once the picture is [archiveLag] behind
+/// live it comes from the provider's archive of the channel, found by its
+/// timestamp: when the part the engine kept has played to its end, on a step
+/// back or out of that part, and when the window is shown again. Where that
+/// cannot be (no guide gives the provider's clock), the end of the part kept
+/// returns to live, and the banner says so.
+///
+/// On a channel without an archive the pause lasts [keepFor] at most: then the
+/// picture plays on by itself from where it was, and the banner says why.
+/// Hidden, the window drops the pause, as the stream closes.
 ///
 /// Catch-up, on channels that keep an archive: Up opens the earlier
 /// programmes; one chosen plays from its start in place of the live picture.
@@ -47,7 +49,7 @@ import 'player_screen.dart' show clock;
 /// paused. Back (or a channel change) returns to live.
 ///
 /// The mouse: moving it shows the banner, a click on the picture pauses and
-/// plays (on a channel without an archive it shows the banner), a click on the banner opens the channel list, and the rows of a
+/// plays, a click on the banner opens the channel list, and the rows of a
 /// panel can be clicked.
 class LivePlayerScreen extends StatefulWidget {
   const LivePlayerScreen({
@@ -109,6 +111,8 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
   Duration? _endedAt;
   // Live came back because the part the engine kept ran out: the banner says so until it goes.
   var _ranOut = false;
+  // The pause on a channel without an archive reached [keepFor], and the picture played on: the banner says so.
+  var _limited = false;
   _Panel? _panel;
   var _panelList = const <Programme>[];
   var _panelLoading = false;
@@ -137,6 +141,12 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     _ticker = Timer.periodic(positionTick, (_) {
       // Also with the banner down: the next banner shows the same number.
       _measure();
+      if (_behind && _engine.paused && _channel.archiveDays == 0 && _gap >= keepFor) {
+        // The engine keeps no more of a channel without an archive: the picture plays on, nothing is lost.
+        _engine.play();
+        _limited = true;
+        _showBanner(read: false);
+      }
       if (_banner && _shifted) setState(() {});
     });
     _play();
@@ -192,11 +202,16 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     final url = shifted ?? streamUrl(widget.login, StreamKind.live, _channel.extId, 'ts');
     _fresh();
     // A new stream starts at the live picture: the pause is dropped.
-    _behind = _ranOut = false;
+    _behind = _ranOut = _limited = false;
     _gap = Duration.zero;
     _edge = _endedAt = null;
     // A live channel with an archive plays by the stream's own timestamps: its archive is found by them.
-    _stream = _engine.open(url, startSecs: startSecs, stamped: shifted == null && _channel.archiveDays > 0);
+    _stream = _engine.open(
+      url,
+      startSecs: startSecs,
+      stamped: shifted == null && _channel.archiveDays > 0,
+      keep: shifted == null,
+    );
     _onEngine();
   }
 
@@ -283,7 +298,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     _banner = true;
     _now = _nowSecs();
     if (!_channel.isRadio && !(_shifted && _engine.paused)) {
-      _bannerTimer = Timer(bannerFor, () => setState(() => _banner = _ranOut = false));
+      _bannerTimer = Timer(bannerFor, () => setState(() => _banner = _ranOut = _limited = false));
     }
     if (read) _readGuide();
     if (mounted) setState(() {});
@@ -330,8 +345,8 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
   void _toggle() {
     if (_engine.paused) {
       _engine.play();
-    } else if (_catchup != null || (_engine.started && _channel.archiveDays > 0)) {
-      // A live channel that has not started has no picture to pause on, and one without an archive no pause.
+    } else if (_catchup != null || _engine.started) {
+      // A live channel that has not started has no picture to pause on.
       // Live, paused: from here the picture is behind live.
       if (_catchup == null && !_behind) {
         _behind = true;
@@ -565,6 +580,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
                       : (position: e.position, length: e.length ?? Duration(seconds: catchup.end - catchup.start), paused: e.paused),
                   behind: _behind ? (by: _gap, paused: e.paused) : null,
                   ranOut: _ranOut,
+                  limited: _limited,
                   onTap: () => _open(_Panel.channels),
                   onPicture: _toggle,
                 ),
@@ -873,6 +889,7 @@ class _Banner extends StatelessWidget {
     required this.place,
     required this.behind,
     required this.ranOut,
+    required this.limited,
     required this.onTap,
     required this.onPicture,
   });
@@ -888,6 +905,9 @@ class _Banner extends StatelessWidget {
 
   /// Live came back because the part the engine kept ran out.
   final bool ranOut;
+
+  /// The pause reached [keepFor] and the picture played on.
+  final bool limited;
   final VoidCallback onTap;
   final VoidCallback onPicture;
 
@@ -935,6 +955,7 @@ class _Banner extends StatelessWidget {
                     ContentText(channel.name, style: text.headlineSmall),
                     if (error != null) Text('${l.liveFailed} ($error)', style: text.bodyMedium!.copyWith(color: secondary)),
                     if (ranOut) Text(l.livePauseRanOut, style: text.bodyMedium!.copyWith(color: secondary)),
+                    if (limited) Text(l.livePauseLimit, style: text.bodyMedium!.copyWith(color: secondary)),
                     if (place != null)
                       Text(place.paused ? l.liveCatchupPaused : l.liveCatchup, style: text.labelLarge!.copyWith(color: WtvColors.accent))
                     else if (behind != null)

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
@@ -94,6 +95,18 @@ class MpvEngine extends VideoEngine {
     ]) {
       await _mpv.setProperty(name, value);
     }
+    _defaultBytes = await _mpv.getProperty('demuxer-max-bytes');
+    // mpv keeps its cache on disk only in a folder that exists, and it has none of its own here.
+    // Its files are deleted as soon as they are made: nothing stays on disk, not even after a crash.
+    try {
+      final dir = _cacheDir();
+      if (dir != null) {
+        Directory(dir).createSync(recursive: true);
+        await _mpv.setProperty('demuxer-cache-dir', dir);
+      }
+    } catch (_) {
+      // No folder: the cache stays in memory, and a pause on a channel without an archive is short.
+    }
     for (final name in const [
       'idle-active',
       'path',
@@ -109,7 +122,13 @@ class MpvEngine extends VideoEngine {
   void _queue(Future<void> Function() command) => _work = _work.then((_) => command()).catchError((Object _) {});
 
   @override
-  int open(String url, {int startSecs = 0, bool stamped = false, ({Duration at, Duration fromStart})? from}) {
+  int open(
+    String url, {
+    int startSecs = 0,
+    bool stamped = false,
+    ({Duration at, Duration fromStart})? from,
+    bool keep = false,
+  }) {
     final stream = ++_stream;
     _wanted = true;
     _opened = false;
@@ -139,7 +158,11 @@ class MpvEngine extends VideoEngine {
       // Paused while it reads up to the picture asked for: nothing before that picture is shown.
       await _mpv.setProperty('pause', from == null ? 'no' : 'yes');
       await _mpv.setProperty('speed', '1');
-      final limit = from == null ? null : await _mpv.getProperty('demuxer-max-bytes');
+      // On disk only for a live channel: a film or a programme read that far ahead would take far more of
+      // the provider's stream than is watched.
+      await _mpv.setProperty('cache-on-disk', keep ? 'yes' : 'no');
+      await _mpv.setProperty('demuxer-max-bytes', keep ? '$_keepBytes' : _defaultBytes);
+      final limit = from == null ? null : _defaultBytes;
       double? picture;
       try {
         if (limit != null) {
@@ -207,9 +230,26 @@ class MpvEngine extends VideoEngine {
   static const _findWait = Duration(seconds: 15);
   static const _sameLine = Duration(minutes: 3);
 
+  // The library's limit of what mpv reads ahead.
+  var _defaultBytes = '${32 * 1024 * 1024}';
+
+  // What mpv may keep of a paused live channel, by its own count: on the channel measured that count grew
+  // by 1.6 MB a minute while 36 MB a minute went to disk, so this holds more than [keepFor].
+  static const _keepBytes = 256 * 1024 * 1024;
+
   // What mpv may hold while it looks for a picture: the stream from its start to the picture, up to 2 minutes
   // and more of a channel. Its usual limit is about one minute.
   static const _findBytes = 512 * 1024 * 1024;
+
+  /// The app's own cache folder for mpv; null when the system names none.
+  static String? _cacheDir() {
+    final env = Platform.environment;
+    final home = env['HOME'];
+    if (Platform.isMacOS) return home == null ? null : '$home/Library/Caches/com.wtv.desktop/mpv';
+    if (Platform.isWindows) return env['LOCALAPPDATA'] == null ? null : '${env['LOCALAPPDATA']}\\wtv\\mpv';
+    final cache = env['XDG_CACHE_HOME'] ?? (home == null ? null : '$home/.cache');
+    return cache == null ? null : '$cache/wtv/mpv';
+  }
 
   @override
   void close(int stream) {
