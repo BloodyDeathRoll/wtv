@@ -95,8 +95,9 @@ P7-1 measures these before any app code is written:
 
 | # | Point | Decide by |
 |---|---|---|
-| O1 | The pause key on the TV. The remote's play/pause key is used if the remote has one; the streamer did not answer on 2026-11-29, so its keys are not checked. On live, OK opens the channel list today, so a remote without that key needs another way | P7-2 |
+| O1 | The pause key on the TV. The remote's play/pause key is used if the remote has one. The remote's keys are not checked yet: the TV streamer could not be reached on 2026-11-29, and P7-1 checks them. On live, OK opens the channel list today, so a remote without that key needs another way | P7-2 |
 | O2 | The longest pause on a channel without an archive, and what happens at the limit: play on by itself, or return to live | P8-1 |
+| O3 | Pause on channels without an archive in Phase 7. If P7-1 finds that the player holds a paused stream for a few seconds only, these channels may get no pause until Phase 8 | P7-2 |
 
 ## 4. Work packages
 
@@ -120,7 +121,7 @@ request. A phase is a milestone.
 |---|---|
 | P8-1 | Proof. On the streamer: Media3 playing a file that is still being written, the free space and the write speed. On the desktop: mpv's disk cache. It decides O2 |
 | P8-2 | TV: the live stream goes through a file on the device, and the pause lasts up to the O2 limit. The file is deleted on a channel change, on leaving the screen, and at the app's next start |
-| P8-3 | Desktop: the same, by the way P8-1 proved |
+| P8-3 | Desktop: the same, by the method P8-1 proved |
 | P8-4 | Release, as P7-6 |
 
 ## 5. Effect on the other plans
