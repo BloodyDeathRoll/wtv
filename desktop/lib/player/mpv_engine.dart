@@ -82,6 +82,9 @@ class MpvEngine extends VideoEngine {
       ('subs-match-os-language', 'no'),
       // The end does not pause: after a seek back the film plays on.
       ('keep-open-pause', 'no'),
+      // mpv's own default. The library sets 5 s, and the provider sends a live channel in parts of
+      // about 6 s with nothing between them: at 5 s mpv ended each of the 6 channels measured within 20 s.
+      ('network-timeout', '60'),
     ]) {
       await _mpv.setProperty(name, value);
     }
