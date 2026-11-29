@@ -12,6 +12,10 @@ class MediaTrack {
   final String? language;
 }
 
+/// The longest pause on a live channel that keeps no archive: the stream is kept on disk, 2.2 to 2.6 GB an
+/// hour on the channels measured (decided on 2026-11-29).
+const keepFor = Duration(hours: 1);
+
 /// The video engine as the player screens use it: mpv in the app (`MpvEngine`), a fake in the tests.
 ///
 /// One engine plays one stream at a time. [open] closes the stream that was
@@ -28,7 +32,21 @@ abstract class VideoEngine extends ChangeNotifier {
   /// it holds that picture; until then the stream counts as opening. The archive of some channels has
   /// timestamps of its own: the picture is then the one `fromStart` after the stream's first, where the clock
   /// puts it, and [position] and [newest] are still on the time line of `at`.
-  int open(String url, {int startSecs = 0, bool stamped = false, ({Duration at, Duration fromStart})? from});
+  ///
+  /// `keep`, for a live channel: while paused the engine goes on reading the stream and keeps it on disk,
+  /// so the pause can last until [keepFor] or the end of what it may keep.
+  ///
+  /// Without [keepsOnDisk], `keep` keeps what fits in memory: about a minute.
+  int open(
+    String url, {
+    int startSecs = 0,
+    bool stamped = false,
+    ({Duration at, Duration fromStart})? from,
+    bool keep = false,
+  });
+
+  /// A paused live stream can be kept on disk: the engine has a folder for it.
+  bool get keepsOnDisk;
 
   /// Closes stream `stream`. Nothing if a later [open] has replaced it.
   void close(int stream);

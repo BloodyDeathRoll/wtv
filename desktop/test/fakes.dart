@@ -68,6 +68,8 @@ class FakeEngine extends VideoEngine {
   /// For each stream opened: whether its positions are its own timestamps, the timestamp it plays from, and
   /// how far from the stream's start that is by the clock.
   final stamps = <(bool, Duration?, Duration?)>[];
+  /// For each stream opened: whether a pause keeps it on disk.
+  final keeps = <bool>[];
   final closed = <int>[];
   final seeks = <Duration>[];
 
@@ -82,6 +84,8 @@ class FakeEngine extends VideoEngine {
   Duration? newest;
   @override
   Duration? oldest;
+  @override
+  bool keepsOnDisk = true;
   @override
   bool paused = false;
   @override
@@ -117,8 +121,15 @@ class FakeEngine extends VideoEngine {
   });
 
   @override
-  int open(String url, {int startSecs = 0, bool stamped = false, ({Duration at, Duration fromStart})? from}) {
+  int open(
+    String url, {
+    int startSecs = 0,
+    bool stamped = false,
+    ({Duration at, Duration fromStart})? from,
+    bool keep = false,
+  }) {
     opened.add((url, startSecs));
+    keeps.add(keep);
     stamps.add((stamped, from?.at, from?.fromStart));
     position = from?.at ?? Duration(seconds: startSecs);
     length = newest = oldest = null;

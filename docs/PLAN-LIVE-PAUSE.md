@@ -13,8 +13,9 @@ numbering of `docs/PLAN.md`.
 
 ## 1. Product
 
-- **Pause on live channels with an archive.** Play continues from the paused
-  picture. The viewer is then behind live.
+- **Pause on live channels.** Play continues from the paused picture. The
+  viewer is then behind live. On the TV, until Phase 8, only on channels with
+  an archive.
 - **Behind live works like catch-up.** The banner shows how far behind live the
   picture is, and stays while paused. Left and Right step 30 s, or 2 minutes a
   step while held. Back returns to live. A step forward past the newest picture
@@ -23,10 +24,11 @@ numbering of `docs/PLAN.md`.
   settles it for Media3.
 - **Channels with an archive** (95 of the provider's 584). The pause can last
   as long as the channel's archive: 3 to 32 days.
-- **Channels without an archive: no pause.** The player itself holds about a
-  minute of a paused stream (62 s measured with mpv in the app), which is too
-  short to be of use. Decided on 2026-11-29. Phase 8 (desktop: Phase 5) is the
-  only way these channels could get a pause: kept in a file on the device.
+- **Channels without an archive.** The pause lasts up to an hour, kept on the
+  device's disk; then the picture plays on by itself from where it was, and
+  says why (O2). Without the disk the player holds about a minute (62 s
+  measured with mpv in the app), too short to be of use, so these channels
+  have no pause until the disk keeps it: desktop Phase 5, TV Phase 8.
 - **Nothing is saved.** A channel change or leaving the screen drops the pause,
   as with catch-up.
 - **Both apps.** The TV phases and the desktop phases may run in parallel.
@@ -173,15 +175,43 @@ P7-1 measures these for Media3, before any TV app code is written:
 - How long Media3 holds a paused live stream, and what the provider does to a
   connection nobody reads.
 
-For mpv, D5-1 measures where its file on disk is, whether the file stops
-growing while a stream plays, what happens when the disk is full, what mpv
-counts against its cache limit when the cache is on disk, and a timeshift
+For mpv, D5-1 measured its disk cache (below). Still not measured: what
+happens when the disk is full, a pause of the full hour, and a timeshift
 stream followed for longer than the 2 minutes of D4-1.
+
+### Measured in D5-1
+
+On 2026-11-29, with mpv 0.41 outside the app, then in the app window.
+
+- **Why the cache was in memory.** mpv keeps its cache on disk only in a
+  folder that exists, and in the app it had none. With a folder of the app's
+  own (`~/.cache/wtv/mpv` on Linux, `~/Library/Caches/com.wtv.desktop/mpv` on
+  the Mac) the cache is on disk.
+- **A paused live channel on disk.** On channel 17734, paused for 15 minutes:
+  mpv held 60 s more of the stream each minute, with no gap, and wrote 36 MB a
+  minute to disk. Play went on from the paused picture, and a step to a
+  minute after it landed there.
+- **mpv's count.** Against its cache limit mpv counted 1.6 MB a minute, while
+  36 MB a minute went to disk. The app lets a live stream count up to 256 MiB:
+  on this channel 2.7 hours, more than the hour of O2.
+- **Nothing stays on disk.** mpv deletes its file as soon as it is made
+  (`demuxer-cache-unlink-files=immediate`); the folder stayed empty, also
+  after the stream closed.
+- **In the app window**, on channel 17734 as a channel without an archive:
+  paused for 3 minutes, the app held 201 s ahead of the picture (62 s before
+  the folder), and play went on from the paused picture.
 
 ### Known costs
 
 - Each part is built twice: Kotlin with Media3 on the TV, Flutter with mpv on
   the desktop.
+- The provider sometimes closes a long live connection. In 4 of 8 runs of 4
+  to 30 minutes on 2026-11-29 it closed one after 4 to 27 minutes, each time
+  while the account had other streams open; the cause was not found, and a
+  second connection to the same channel did not close the first. A paused
+  channel without an archive then keeps only what came before the close:
+  played on, that part plays to its end and live comes back, with the message.
+  The hour of O2 is the most such a pause can last, not a promise.
 - Play after a long pause opens a new stream: a short wait, as when catch-up
   starts.
 - A paused channel holds one of the provider's 3 streams until its live
@@ -197,8 +227,8 @@ stream followed for longer than the 2 minutes of D4-1.
 | # | Point | Decide by |
 |---|---|---|
 | O1 | The pause key on the TV. The remote's play/pause key is used if the remote has one. The remote's keys are not checked yet: the TV streamer could not be reached on 2026-11-29, and P7-1 checks them. On live, OK opens the channel list today, so a remote without that key needs another way | P7-2 |
-| O2 | The longest pause on a channel without an archive, and what happens at the limit: play on by itself, or return to live. The limit comes from the free space and the write speed together (44 MB a minute is 2.6 GB an hour), and a full disk counts as the limit | P8-1 for the TV, D5-1 for the desktop |
-| O3 | Decided on 2026-11-29: no pause on channels without an archive, in both apps. mpv in the desktop app held 62 s of a paused stream, too short a pause to be of use | Settled |
+| O2 | Decided on 2026-11-29: a pause on a channel without an archive lasts up to an hour (2.2 to 2.6 GB on disk on the channels measured), and then the picture plays on by itself. A full disk is not measured yet | Settled |
+| O3 | Decided on 2026-11-29: no pause on channels without an archive until the pause is kept on disk. mpv in the desktop app held 62 s of a paused stream in memory, too short to be of use. Desktop: kept on disk since D5-2. TV: Phase 8 | Settled |
 
 ## 4. Work packages
 
