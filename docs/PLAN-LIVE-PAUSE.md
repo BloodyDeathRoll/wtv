@@ -39,6 +39,7 @@ numbering of `docs/PLAN.md`.
 | Long pause on an archive channel | When the pause outlasts what the player holds, the live connection closes. Play opens the provider's timeshift address, which catch-up already builds (`timeshiftUrl`), from the minute before the paused picture. The live connection is always closed before the timeshift stream opens, so one channel never counts as 2 of the provider's streams |
 | The exact picture | Found by the stream's own timestamps (PTS), which live and the archive share. The clock only picks the minute |
 | Following live | One request. The provider keeps sending as its archive grows |
+| Streams | One at a time. Any new stream, live or timeshift, opens only after the old one is closed: after a long pause, after a step that needs a new address, and on the return to live |
 | The provider's clock | `server_info.time_now` and `timestamp_now` of the account call. No time zone is guessed |
 | Long pause without an archive (Phase 8) | The app writes the live stream to a file on the device and the player reads the file. On the desktop, mpv's own disk cache if D5-1 proves it |
 | Server and database | Unchanged |
