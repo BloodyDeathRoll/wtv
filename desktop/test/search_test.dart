@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart' hide Title;
 import 'package:wtv/app_language.dart';
+import 'package:wtv/data/catalog.dart';
 import 'package:wtv/l10n/app_localizations.dart';
 import 'package:wtv/ui/components/cards.dart';
 import 'package:wtv/ui/components/pressable.dart';
@@ -25,7 +26,7 @@ Map<String, Object?> row(int id, String name, {String kind = 'movie', String? he
   'group_id': id,
 };
 
-Map<String, Object?> person(int id, String name) => {'tmdb_id': id, 'name': name, 'profile': null};
+Map<String, Object?> person(int id, String name, [String role = 'actor']) => {'tmdb_id': id, 'name': name, 'profile': null, 'role': role};
 
 void main() {
   final en = lookupAppLocalizations(const Locale('en'));
@@ -91,6 +92,9 @@ void main() {
     return tester.widget<Text>(find.descendant(of: find.byWidget(item), matching: find.byType(Text)).first).data;
   }
 
+  /// The role tags of the suggestions: a suggestion is pressed, the role under a result's card is not.
+  Finder suggestionTags(String role) => find.descendant(of: find.byType(Pressable), matching: find.text(role));
+
   /// The search page by itself, its field focused.
   Future<void> search(WidgetTester tester, {SearchScope scope = SearchScope.all}) async {
     final field = FocusNode();
@@ -137,7 +141,7 @@ void main() {
   testWidgets('suggestions under the field: two actors, then titles with their year; Down reaches them, and picking one opens it', (tester) async {
     await search(tester);
     await type(tester, 'ma');
-    expect(find.text(en.searchActor), findsNWidgets(2));
+    expect(suggestionTags(en.searchActor), findsNWidgets(2));
     expect(find.text('2020'), findsOneWidget);
 
     await press(tester, LogicalKeyboardKey.arrowDown);
@@ -155,10 +159,67 @@ void main() {
     // In the results the suggestions make room; Up from the top row is the field again.
     await press(tester, LogicalKeyboardKey.arrowDown, times: 5);
     expect(focusedCard(), isNotNull);
-    expect(find.text(en.searchActor), findsNothing);
+    expect(suggestionTags(en.searchActor), findsNothing);
     await press(tester, LogicalKeyboardKey.arrowUp);
     expect(inField(), isTrue);
-    expect(find.text(en.searchActor), findsNWidgets(2));
+    expect(suggestionTags(en.searchActor), findsNWidgets(2));
+  });
+
+  testWidgets('a person carries their role: in the suggestions, and under their card in the results', (tester) async {
+    people = [person(31, 'Mara Maker', 'director'), person(32, 'Mark Actor'), person(33, 'Mary Writer', 'writer')];
+    await search(tester);
+    await type(tester, 'ma');
+    // Two people are suggested, all three are in the results.
+    expect(suggestionTags(en.roleDirector), findsOneWidget);
+    expect(suggestionTags(en.searchActor), findsOneWidget);
+    expect(suggestionTags(en.roleWriter), findsNothing);
+    for (final role in [en.roleDirector, en.searchActor, en.roleWriter]) {
+      expect(find.text(role).evaluate().length - suggestionTags(role).evaluate().length, 1, reason: role);
+    }
+  });
+
+  testWidgets("a person's page: their titles under a heading per role, the role with the most first", (tester) async {
+    final first = FocusNode();
+    addTearDown(first.dispose);
+    Map<String, Object?> card(int id, String name, int year) => {...row(id, name, year: year), 'is_primary': true, 'available': true};
+    await showScreen(
+      tester,
+      PersonScreen(const CastMember(31, 'Mara Maker', null, null, Role.director), firstFocus: first, onOpen: (t) => opened.add(t.name)),
+      rest: (read) => read.startsWith('title_cast?')
+          ? [
+              {'titles': card(1, 'Mad one', 2020)},
+            ]
+          : read.startsWith('title_crew?')
+          ? [
+              {'directors': [31], 'writers': [31], 'creators': <int>[], 'titles': card(1, 'Mad one', 2020)},
+              {'directors': [31, 40], 'writers': <int>[], 'creators': <int>[], 'titles': card(2, 'Mad two', 2021)},
+            ]
+          : const [],
+    );
+    await tester.pumpAndSettle();
+    // A title with two roles counts once, and is under each of them.
+    expect(find.text('2 titles on this service'), findsOneWidget);
+    double top(Finder finder) => tester.getTopLeft(finder).dy;
+    Finder poster(String name) => find.byWidgetPredicate((w) => w is ImageCard && w.title == name);
+    // The role with the most titles first; its first poster has the focus: the newest title directed.
+    expect(focusedCard(), 'Mad two');
+    expect(top(find.text(en.roleDirector)), lessThan(top(poster('Mad two'))));
+    expect(top(find.text(en.roleDirector)), lessThan(top(find.text(en.searchActor))));
+    expect(find.text(en.roleCreator), findsNothing);
+
+    // Down the roles and back up: the heading of the focused row shows above it.
+    final page = tester.getRect(find.byType(CustomScrollView));
+    for (final (key, heading) in [
+      (LogicalKeyboardKey.arrowDown, en.searchActor),
+      (LogicalKeyboardKey.arrowDown, en.roleWriter),
+      (LogicalKeyboardKey.arrowUp, en.searchActor),
+      (LogicalKeyboardKey.arrowUp, en.roleDirector),
+    ]) {
+      await press(tester, key);
+      final focused = FocusManager.instance.primaryFocus!.context!.findRenderObject()! as RenderBox;
+      expect(top(find.text(heading)), inInclusiveRange(page.top, focused.localToGlobal(Offset.zero).dy), reason: heading);
+    }
+    expect(focusedCard(), 'Mad two');
   });
 
   testWidgets('Enter moves on to the results: at once when they are in, or when they arrive', (tester) async {

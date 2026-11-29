@@ -112,6 +112,40 @@ void main() {
     expect(cardsMissingFor([t(1, true, 1), t(2, false, 1), t(3, false, 9), t(4, false, null)]), {9});
   });
 
+  test("a person's cards are grouped by role, the role with the most cards first", () {
+    JsonObject t(int id, {bool primary = true, int? group}) =>
+        row({'year': 2000 + id, 'is_primary': primary, 'group_id': group, 'available': true, 'id': id});
+    final sections = personSections(
+      [
+        (t(1), {Role.actor}),
+        // Directed and written: under both headings.
+        (t(2), {Role.director, Role.writer}),
+        (t(3), {Role.director}),
+        // A copy: its role goes to its card, which is fetched apart.
+        (t(4, primary: false, group: 9), {Role.director}),
+        // Acted in and directed: the two rows are one card.
+        (t(1), {Role.director}),
+      ],
+      [t(9)],
+    );
+    expect([for (final (role, _) in sections) role], [Role.director, Role.actor, Role.writer]);
+    expect([for (final (_, cards) in sections) [for (final c in cards) c.id]], [[9, 3, 2, 1], [1], [2]]);
+  });
+
+  test("a crew row gives the roles of one person, and the server's role names are read", () {
+    const crew = {'directors': [5, 7], 'writers': [7], 'creators': <int>[]};
+    expect(crewRoles(crew, 7), {Role.director, Role.writer});
+    expect(crewRoles(crew, 5), {Role.director});
+    expect(crewRoles(crew, 57), isEmpty);
+    expect(
+      ['actor', 'director', 'writer', 'creator', 'producer', null].map(roleOf),
+      [Role.actor, Role.director, Role.writer, Role.creator, Role.actor, Role.actor],
+    );
+    expect(decodedOr(crewPath(7)), '(directors.cs.{7},writers.cs.{7},creators.cs.{7})');
+    // The TV app's path, byte for byte.
+    expect(crewPath(7), endsWith('&or=%28directors.cs.%7B7%7D%2Cwriters.cs.%7B7%7D%2Ccreators.cs.%7B7%7D%29'));
+  });
+
   test('search quotes the query for the or filter and encodes it', () {
     final or = decodedOr(searchPath('bad, (boys) "x"', hebrew: false, prefix: false));
     const p = r'"*bad, (boys) \"x\"*"';
@@ -397,7 +431,9 @@ void main() {
               {'titles': null},
             ]
           : [row({'id': 9, 'is_primary': true, 'available': true, 'group_id': 9, 'year': 2026})];
-      expect([for (final t in await catalog.personTitles(287)) t.id], [9, 1]);
+      final [(role, titles)] = await catalog.personTitles(287);
+      expect(role, Role.actor);
+      expect([for (final t in titles) t.id], [9, 1]);
       expect(paths().first, startsWith('title_cast?select=titles(id,ext_id,'));
       expect(paths().first, endsWith(',wtw_match,is_primary,available)&person_id=eq.287'));
       expect(paths().last, endsWith(',wtw_match,is_primary,available&id=in.(9)'));
