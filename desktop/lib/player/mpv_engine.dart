@@ -139,7 +139,16 @@ class MpvEngine extends VideoEngine {
       final limit = from == null ? null : await _mpv.getProperty('demuxer-max-bytes');
       double? picture;
       try {
-        if (limit != null) await _mpv.setProperty('demuxer-max-bytes', '$_findBytes');
+        if (limit != null) {
+          await _mpv.setProperty('demuxer-max-bytes', '$_findBytes');
+          // The stream before may have the same address, and mpv reports it until the new one has opened:
+          // [_find] would read its pictures. So it is closed first, and the new one opens on an idle mpv.
+          await _mpv.command(['stop']);
+          for (var i = 0; i < 40 && await _mpv.getProperty('idle-active') != 'yes'; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          }
+          if (stream != _stream) return;
+        }
         await _mpv.command(['loadfile', url, 'replace']);
         if (stream != _stream) return;
         // The command has run, and with it every message mpv sent before it: what comes now is this stream's.

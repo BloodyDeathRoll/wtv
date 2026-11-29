@@ -38,10 +38,10 @@ numbering of `docs/PLAN.md`.
 |---|---|
 | Short pause | The player's own pause. The live connection stays open and the player keeps what arrives |
 | Long pause on an archive channel | When the pause outlasts what the player holds, the live connection closes. Play opens the provider's timeshift address, which catch-up already builds (`timeshiftUrl`), from the minute before the paused picture. The live connection is always closed before the timeshift stream opens, so one channel never counts as 2 of the provider's streams |
-| The exact picture | Found by the stream's own timestamps (PTS), which live and the archive share. The clock only picks the minute |
+| The exact picture | Found by the stream's own timestamps (PTS), which live and the archive share on most channels. The clock picks the minute. On a channel whose archive has timestamps of its own, the clock also picks the picture, to within the provider's loose minute |
 | Following live | One request. The provider keeps sending as its archive grows |
 | Streams | One at a time. Any new stream, live or timeshift, opens only after the old one is closed: after a long pause, after a step that needs a new address, and on the return to live |
-| The provider's clock | `server_info.time_now` and `timestamp_now` of the account call. No time zone is guessed |
+| The provider's clock | From the channel's guide: a programme's start as the provider writes it, against its Unix time. No time zone is guessed. (Planned first: `server_info` of the account call; the guide is already read for the banner) |
 | Long pause without an archive (Phase 8) | The app writes the live stream to a file on the device and the player reads the file. On the desktop, mpv's own disk cache if D5-1 proves it |
 | Server and database | Unchanged |
 
@@ -70,7 +70,8 @@ On 2026-11-29, with a script against the provider. No player was used.
 - The newest archived picture was 49 s behind live on the one channel measured.
 - The start of a window is a whole minute and is not exact. On one channel the
   first frame of a minute had been on live 47 s before that minute; on another,
-  7 s after it. On each channel live and the archive carry the same timestamps.
+  7 s after it. On the 3 channels of this test live and the archive carried
+  the same timestamps; D4-3 found channels where they do not (see D4-3).
 - The current minute as the start gives an empty answer. One minute back works.
 - One channel is 5.8 Mbit/s: 44 MB a minute.
 - The stream server accepts the identities of Media3 and mpv and rejects
@@ -121,14 +122,47 @@ one channel and one run.
 - **The archive's delay behind live**, on 5 channels: from 15 s ahead of
   live's newest picture to 46 s behind it.
 
+**Corrected in D4-3:** the measurements above gave mpv a cache folder. In the
+app, mpv cannot make its cache on disk (`[lavf] Failed to create file cache.`)
+and keeps the cache in memory. There the paused stream held 62 s, not
+21 minutes, on channel 17734, and mpv then stopped reading. The 21 minutes
+below are mpv outside the app only.
+
 What this settles for the desktop app:
 
-- O3: mpv held a paused stream for 21 minutes on the one channel measured, not
-  for seconds, so channels without an archive get the pause in Phase 4.
+- O3: in the app, mpv holds about a minute of a paused live stream (see the
+  correction above). Channels without an archive get that short pause in
+  Phase 4, and Phase 5 makes it long.
 - A step past the part mpv holds opens a new timeshift address, from the
   minute before the picture wanted.
 - The timeshift stream of a paused channel opens as not seekable, and its
   timestamps are read with `rebase-start-time=no`.
+
+### Measured in D4-3
+
+On 2026-11-29, with mpv 0.41 and, where a line says so, in the app window.
+
+- **Not every archive shares live's timestamps.** On 16 archive channels,
+  13 did, to within 46 s of live's newest picture. The archive of the other 3
+  was 18 minutes, 3.3 hours and 4.5 hours away from live's timestamps.
+- **The archive's delay behind live**, on 12 channels with shared timestamps:
+  from 23 s ahead of live's newest picture to 46 s behind it.
+- **Reaching the archive's newest picture.** A window from 1 to 10 minutes
+  back reached it within 0.5 to 3.5 s of the open, on one channel.
+- **The end of a window on air.** A 2-minute window from the minute before
+  ended after 120 s of video (one channel, one run).
+- **Finding the picture with mpv's cache in memory.** The cache limit stops
+  mpv short of a picture more than about a minute into the window. Raised to
+  512 MiB for the search only and set back after, mpv held the picture in
+  1.6 s and the step to it was exact (0.000 s off). Played on, mpv then kept
+  about 100 s of the stream.
+- **In the app window**, on channel 17734: paused, the window hidden for
+  250 s, shown again: the archive opened on the paused picture, paused. Play
+  went on from it; a step back 30 s and a step forward 30 s landed where
+  asked; steps forward reached live.
+- **The same address twice.** A step back can open the window that is already
+  open. mpv reports the old stream's pictures until the new one has opened, so
+  the old stream is stopped first.
 
 ### Not measured
 
@@ -165,7 +199,7 @@ stream followed for longer than the 2 minutes of D4-1.
 |---|---|---|
 | O1 | The pause key on the TV. The remote's play/pause key is used if the remote has one. The remote's keys are not checked yet: the TV streamer could not be reached on 2026-11-29, and P7-1 checks them. On live, OK opens the channel list today, so a remote without that key needs another way | P7-2 |
 | O2 | The longest pause on a channel without an archive, and what happens at the limit: play on by itself, or return to live. The limit comes from the free space and the write speed together (44 MB a minute is 2.6 GB an hour), and a full disk counts as the limit | P8-1 for the TV, D5-1 for the desktop |
-| O3 | Pause on channels without an archive before the long pause is built. Desktop: settled by D4-1 (mpv held 21 minutes on the one channel measured), so they get the pause in Phase 4. TV: if P7-1 finds that Media3 holds a paused stream for a few seconds only, these channels may get no pause until Phase 8 | P7-2 for the TV |
+| O3 | Pause on channels without an archive before the long pause is built. Desktop: settled in D4-3 (mpv in the app held 62 s on the one channel measured), so they get a short pause in Phase 4. TV: if P7-1 finds that Media3 holds a paused stream for a few seconds only, these channels may get no pause until Phase 8 | P7-2 for the TV |
 
 ## 4. Work packages
 
