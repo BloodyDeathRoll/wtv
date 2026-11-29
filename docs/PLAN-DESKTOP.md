@@ -155,3 +155,4 @@ Not in this plan:
 - Auto-update.
 - Voice search, which `docs/PLAN.md` had planned for the web version.
 - A public release.
+- Pausing live TV. It is planned for both apps in `docs/PLAN-LIVE-PAUSE.md`.
