@@ -91,6 +91,13 @@ import kotlinx.coroutines.delay
  * 2 minutes a step while held; OK pauses or plays; the banner shows where in
  * the programme it is, and stays while paused. Back (or a channel change)
  * returns to live.
+ *
+ * Pause, on channels that keep an archive: OK held pauses the live picture (a
+ * short OK opens the channel list, as before), and the remote's play and pause
+ * keys do too. The picture is then behind live: the banner says how far and
+ * stays while paused, OK plays and pauses, and Back returns to live. So does
+ * the end of the stream, if the provider closed it meanwhile, and the banner
+ * says so. The remote has no play key (P7-1), so OK held is the way.
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -128,16 +135,28 @@ fun LivePlayerScreen(
     var position by remember { mutableLongStateOf(0L) }
     var length by remember { mutableLongStateOf(0L) }
     var paused by remember { mutableStateOf(false) }
+    // Live, but behind it: paused by the viewer. Live's newest picture at the first pause (ms on the player's
+    // time line) and the clock then, for how far behind; the time behind; and whether live came back because
+    // the stream ended meanwhile.
+    var behind by remember { mutableStateOf(false) }
+    var edge by remember { mutableStateOf(0L to 0L) }
+    var gap by remember { mutableLongStateOf(0L) }
+    var ranOut by remember { mutableStateOf(false) }
+    // Bumped to open live again, at the live picture.
+    var liveAgain by remember { mutableIntStateOf(0) }
 
     val player = remember {
         // Media3's own user agent, as for movies: the stream server blocks the API client's.
         val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
         ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(http)).build().apply { playWhenReady = true }
     }
-    LaunchedEffect(channel.id, catchup) {
+    LaunchedEffect(channel.id, catchup, liveAgain) {
         error = null
         paused = false
         position = 0L
+        // A new stream starts at the live picture: the pause is dropped.
+        behind = false
+        gap = 0L
         val url = catchup?.let { timeshiftUrl(login, channel.extId, it) } ?: streamUrl(login, StreamKind.Live, channel.extId, "ts")
         player.setMediaItem(MediaItem.fromUri(url))
         player.prepare()
@@ -174,6 +193,11 @@ fun LivePlayerScreen(
     }
     BackHandler(enabled = !panelOpen && catchup != null) {
         catchup = null
+        bannerAt++
+    }
+    BackHandler(enabled = !panelOpen && catchup == null && behind) {
+        liveAgain++
+        ranOut = false
         bannerAt++
     }
     // A stream that never starts shows no error of its own: after a while it counts as failed.
@@ -219,11 +243,22 @@ fun LivePlayerScreen(
             delay(POSITION_TICK_MS)
         }
     }
+    // Another channel: the message of the one before goes.
+    LaunchedEffect(channel.id) { ranOut = false }
+    // How far behind live, by the clock since the first pause: Media3 stops reading a paused stream after 50 s (P7-1).
+    LaunchedEffect(behind) {
+        while (behind) {
+            val (pts, at) = edge
+            gap = ((System.currentTimeMillis() - at) - (player.currentPosition - pts)).coerceAtLeast(0L)
+            delay(POSITION_TICK_MS)
+        }
+    }
     LaunchedEffect(channel.id, bannerAt, paused) {
         banner = true
         if (!channel.isRadio && !paused) {
             delay(BANNER_MS)
             banner = false
+            ranOut = false
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -232,8 +267,12 @@ fun LivePlayerScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> player.stop()
-                // Not on the first start (the observer is told at once): nothing is set yet.
-                Lifecycle.Event.ON_START -> if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) player.prepare()
+                // Not on the first start (the observer is told at once): nothing is set yet. Behind live, the
+                // stream is gone: live again.
+                Lifecycle.Event.ON_START -> when {
+                    behind -> liveAgain++
+                    player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0 -> player.prepare()
+                }
                 else -> Unit
             }
         }
@@ -245,6 +284,12 @@ fun LivePlayerScreen(
                     catchup = null
                     bannerAt++
                 }
+                // Behind live, the provider closed the stream and what Media3 kept has played: live again, and why.
+                if (state == Player.STATE_ENDED && catchup == null && behind) {
+                    liveAgain++
+                    ranOut = true
+                    bannerAt++
+                }
                 // A stall that ends: the picture is back, so the failed banner goes (after its usual few seconds).
                 if (state == Player.STATE_READY && error == STALLED) {
                     error = null
@@ -254,12 +299,17 @@ fun LivePlayerScreen(
 
             // Paused follows the player, whatever paused it.
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                paused = catchup != null && !playWhenReady
+                paused = (catchup != null || behind) && !playWhenReady
             }
 
             override fun onPlayerError(e: PlaybackException) {
                 error = e.errorCodeName
                 banner = true
+                // Behind live a failed read has no picture to go on from: live again, which shows its own error if any.
+                if (catchup == null && behind) {
+                    liveAgain++
+                    ranOut = true
+                }
             }
         }
         lifecycle.addObserver(observer)
@@ -295,6 +345,27 @@ fun LivePlayerScreen(
         true
     }
 
+    // Live at the live picture, on a channel that keeps an archive, with a picture to pause on.
+    fun canPause() = catchup == null && !behind && channel.archiveDays > 0 && player.playbackState == Player.STATE_READY
+
+    // Pause and play: catch-up, and live on a channel that keeps an archive. A live channel that has not
+    // started has no picture to pause on.
+    fun toggle() {
+        when {
+            catchup != null || behind -> player.playWhenReady = !player.playWhenReady
+            channel.archiveDays > 0 && player.playbackState == Player.STATE_READY -> {
+                behind = true
+                edge = player.bufferedPosition to System.currentTimeMillis()
+                player.playWhenReady = false
+            }
+        }
+        bannerAt++
+    }
+
+    // OK is read on its release: held, it pauses instead of opening the list.
+    var okDown by remember { mutableStateOf(false) }
+    var okHeld by remember { mutableStateOf(false) }
+
     // Catch-up: back or forward, further a step while the key is held. Held keys repeat many
     // times a second: steps are spaced out, and a forward step stops short of the end (the end
     // returns to live).
@@ -324,6 +395,18 @@ fun LivePlayerScreen(
             .focusRequester(firstFocus)
             .onKeyEvent {
                 if (numbers.key(it.nativeKeyEvent)) return@onKeyEvent true
+                val ok = it.nativeKeyEvent.keyCode.let { k -> k == AndroidKeyEvent.KEYCODE_DPAD_CENTER || k == AndroidKeyEvent.KEYCODE_ENTER }
+                // A release of OK whose press was here: short, the channel list (in catch-up and behind live,
+                // pause and play); held, the pause was done on the hold.
+                if (ok && it.type == KeyEventType.KeyUp && !panelOpen && okDown) {
+                    okDown = false
+                    when {
+                        okHeld -> Unit
+                        catchup != null || behind -> toggle()
+                        else -> open(LivePanel.Channels)
+                    }
+                    return@onKeyEvent true
+                }
                 // With the panel open, its list has the keys.
                 if (it.type != KeyEventType.KeyDown || panelOpen) return@onKeyEvent false
                 when (it.nativeKeyEvent.keyCode) {
@@ -338,27 +421,34 @@ fun LivePlayerScreen(
                         true
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_DOWN -> open(LivePanel.Guide).let { true }
-                    // OK: the channel list; in catch-up it pauses and plays, below.
+                    // OK: acted on at its release (above); held, live on a channel with an archive pauses.
                     AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER -> {
-                        if (catchup != null) {
-                            player.playWhenReady = !player.playWhenReady
-                            bannerAt++
-                        } else {
-                            open(LivePanel.Channels)
+                        val e = it.nativeKeyEvent
+                        if (e.repeatCount == 0) {
+                            okDown = true
+                            okHeld = false
+                        } else if (okDown && !okHeld && (e.isLongPress || e.eventTime - e.downTime >= OK_HELD_MS) && canPause()) {
+                            // Only a hold that pauses counts: a slow press elsewhere still opens the list.
+                            okHeld = true
+                            toggle()
                         }
                         true
                     }
-                    AndroidKeyEvent.KEYCODE_INFO, AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                        if (catchup != null) player.playWhenReady = !player.playWhenReady
-                        bannerAt++
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> toggle().let { true }
+                    AndroidKeyEvent.KEYCODE_INFO -> {
+                        if (catchup != null || behind) toggle() else bannerAt++
                         true
                     }
                     // The remote's own play and pause keys set the state rather than toggle it.
-                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY, AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> (catchup != null).also { c ->
-                        if (c) {
-                            player.playWhenReady = it.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_MEDIA_PLAY
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY, AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                        val play = it.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_MEDIA_PLAY
+                        if (catchup != null || behind) {
+                            player.playWhenReady = play
                             bannerAt++
+                        } else if (!play) {
+                            toggle()
                         }
+                        catchup != null || behind || channel.archiveDays > 0
                     }
                     AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> seek(forward = true, it.nativeKeyEvent)
                     AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> seek(forward = false, it.nativeKeyEvent)
@@ -386,6 +476,8 @@ fun LivePlayerScreen(
             Banner(
                 channel, error, if (shown != null) shown to null else nowAndNext(guide, now), now,
                 catchup = if (shown != null) CatchupPlace(position, length, paused) else null,
+                behind = if (behind) gap to paused else null,
+                ranOut = ranOut,
             )
         }
         when (panel) {
@@ -536,7 +628,16 @@ private fun dayOf(unixSeconds: Long, format: java.time.format.DateTimeFormatter)
 
 /** The channel strip along the bottom: number, logo, name, and the error if the channel failed. */
 @Composable
-private fun BoxScope.Banner(channel: Channel, error: String?, onAir: Pair<Programme?, Programme?>, now: Long, catchup: CatchupPlace? = null) {
+private fun BoxScope.Banner(
+    channel: Channel,
+    error: String?,
+    onAir: Pair<Programme?, Programme?>,
+    now: Long,
+    catchup: CatchupPlace? = null,
+    /** Behind live: how far (ms), and whether paused. */
+    behind: Pair<Long, Boolean>? = null,
+    ranOut: Boolean = false,
+) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -558,6 +659,15 @@ private fun BoxScope.Banner(channel: Channel, error: String?, onAir: Pair<Progra
                     Text(stringResource(R.string.live_failed) + " ($error)", style = MaterialTheme.typography.bodyMedium, color = WtvColors.TextSecondary)
                 }
                 val (onNow, next) = onAir
+                if (ranOut) Text(stringResource(R.string.live_pause_ran_out), style = MaterialTheme.typography.bodyMedium, color = WtvColors.TextSecondary)
+                if (behind != null) {
+                    val (by, isPaused) = behind
+                    Text(
+                        stringResource(if (isPaused) R.string.live_paused_behind else R.string.live_behind, duration(by)),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = WtvColors.Accent,
+                    )
+                }
                 if (catchup != null) {
                     Text(
                         stringResource(if (catchup.paused) R.string.live_catchup_paused else R.string.live_catchup),
@@ -585,7 +695,13 @@ private fun BoxScope.Banner(channel: Channel, error: String?, onAir: Pair<Progra
                 }
                 if (catchup == null) {
                     Text(
-                        stringResource(if (channel.archiveDays > 0) R.string.live_earlier_hint else R.string.live_guide_hint),
+                        stringResource(
+                            when {
+                                behind != null -> R.string.live_behind_hint
+                                channel.archiveDays > 0 -> R.string.live_earlier_hint
+                                else -> R.string.live_guide_hint
+                            },
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = WtvColors.TextMuted,
                     )
@@ -651,6 +767,9 @@ private const val STALLED = "TIMEOUT"
 private const val SEEK_MS = 30_000L
 /** Held for this many key repeats (about a second), a step is 2 minutes. */
 private const val HELD_REPEATS = 10
+
+/** OK held pauses live: at the system's long press, as the cards' hold, or after this if a remote marks none. */
+private const val OK_HELD_MS = 700L
 private const val SEEK_HELD_MS = 120_000L
 /** While a key is held, at most one step in this time. */
 private const val HELD_STEP_GAP_MS = 400L
