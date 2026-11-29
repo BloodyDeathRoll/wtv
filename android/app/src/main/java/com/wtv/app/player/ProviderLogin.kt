@@ -100,3 +100,17 @@ fun timeshiftUrl(login: ProviderLogin, streamId: Long, programme: Programme): St
     fun seg(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     return "${serverBase(login)}/timeshift/${seg(login.user.trim())}/${seg(login.password)}/$minutes/$day:$hour-$minute/$streamId.ts"
 }
+
+/**
+ * The address of a live channel's archive, for [LIVE_SHIFT_MINUTES] from the minute of `startSecs` (Unix seconds).
+ * While that window is on air the provider goes on sending as it grows. `clockOffset`: [providerClockOffset].
+ */
+fun liveShiftUrl(login: ProviderLogin, streamId: Long, startSecs: Long, clockOffset: Long): String {
+    val at = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd:HH-mm").withZone(java.time.ZoneOffset.UTC)
+        .format(java.time.Instant.ofEpochSecond(startSecs + clockOffset))
+    fun seg(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+    return "${serverBase(login)}/timeshift/${seg(login.user.trim())}/${seg(login.password)}/$LIVE_SHIFT_MINUTES/$at/$streamId.ts"
+}
+
+const val LIVE_SHIFT_MINUTES = 120
+

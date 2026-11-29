@@ -115,7 +115,6 @@
     <string name="live_next">בהמשך  %1$s  %2$s</string>
     <string name="live_earlier">תוכניות קודמות</string>
     <string name="live_earlier_hint">▲  תוכניות קודמות    ▼  לוח שידורים    ◀ ▶  ערוצים    OK  רשימת ערוצים    OK ארוך  השהיה</string>
-    <string name="live_behind_hint">OK  ניגון או השהיה    חזרה  לשידור החי</string>
     <string name="live_paused_behind">מושהה · %1$s מאחורי השידור החי</string>
     <string name="live_behind">%1$s מאחורי השידור החי · כפתור חזרה מחזיר לשידור החי</string>
     <string name="live_pause_ran_out">חזרה לשידור החי: ההשהיה הייתה ארוכה ממה שהאפליקציה שומרת</string>
