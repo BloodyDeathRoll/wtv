@@ -4,9 +4,12 @@ Live pause lets the viewer pause a live channel and play on from the same
 picture, on the TV app and the desktop app. Behind live, the screen works as
 catch-up does today.
 
-Status lives in GitHub Issues and the WTV project board; issue #199 tracks the
-whole plan. This file holds the decisions and the work packages. Planned on
-2026-11-29. The phases continue the numbering of `docs/PLAN.md`.
+This file holds the decisions, the measurements and the TV app's work packages.
+The desktop app's work packages are Phases 4 and 5 of `docs/PLAN-DESKTOP.md`.
+Status lives in GitHub Issues: the TV packages are on the WTV project board,
+tracked by issue #199, and the desktop packages on the WTV-desktop board,
+tracked by issue #167. Planned on 2026-11-29. The TV phases continue the
+numbering of `docs/PLAN.md`.
 
 ## 1. Product
 
@@ -18,13 +21,14 @@ whole plan. This file holds the decisions and the work packages. Planned on
   returns to live too.
 - **Channels with an archive** (95 of the provider's 584). The pause can last
   as long as the channel's archive: 3 to 32 days.
-- **Channels without an archive.** In Phase 7 the pause is short: as long as
-  the player itself holds the stream, which P7-1 measures. When that part runs
-  out, the picture returns to live and says so. Phase 8 makes the pause long,
-  kept in a file on the device.
+- **Channels without an archive.** In Phase 7 (desktop: Phase 4) the pause is
+  short: as long as the player itself holds the stream, which the proofs
+  measure. When that part runs out, the picture returns to live and says so.
+  Phase 8 (desktop: Phase 5) makes the pause long, kept in a file on the
+  device.
 - **Nothing is saved.** A channel change or leaving the screen drops the pause,
   as with catch-up.
-- **Both apps.** In each phase the TV app comes first, then the desktop app.
+- **Both apps.** The TV phases and the desktop phases may run in parallel.
 
 ## 2. Architecture
 
@@ -35,7 +39,7 @@ whole plan. This file holds the decisions and the work packages. Planned on
 | The exact picture | Found by the stream's own timestamps (PTS), which live and the archive share. The clock only picks the minute |
 | Following live | One request. The provider keeps sending as its archive grows |
 | The provider's clock | `server_info.time_now` and `timestamp_now` of the account call. No time zone is guessed |
-| Long pause without an archive (Phase 8) | The app writes the live stream to a file on the device and the player reads the file. On the desktop, mpv's own disk cache if P8-1 proves it |
+| Long pause without an archive (Phase 8) | The app writes the live stream to a file on the device and the player reads the file. On the desktop, mpv's own disk cache if D5-1 proves it |
 | Server and database | Unchanged |
 
 ### Rejected
@@ -71,7 +75,8 @@ On 2026-11-29, with a script against the provider. No player was used.
 
 ### Not measured
 
-P7-1 measures these before any app code is written:
+P7-1 measures these for Media3 and D4-1 for mpv, before any app code is
+written:
 
 - The paused picture's timestamp, as Media3 and mpv give it.
 - Steps back and forward in a timeshift stream that has no end and no known
@@ -96,33 +101,31 @@ P7-1 measures these before any app code is written:
 | # | Point | Decide by |
 |---|---|---|
 | O1 | The pause key on the TV. The remote's play/pause key is used if the remote has one. The remote's keys are not checked yet: the TV streamer could not be reached on 2026-11-29, and P7-1 checks them. On live, OK opens the channel list today, so a remote without that key needs another way | P7-2 |
-| O2 | The longest pause on a channel without an archive, and what happens at the limit: play on by itself, or return to live | P8-1 |
-| O3 | Pause on channels without an archive in Phase 7. If P7-1 finds that the player holds a paused stream for a few seconds only, these channels may get no pause until Phase 8 | P7-2 |
+| O2 | The longest pause on a channel without an archive, and what happens at the limit: play on by itself, or return to live | P8-1 for the TV, D5-1 for the desktop |
+| O3 | Pause on channels without an archive before the long pause is built. If the proof finds that the player holds a paused stream for a few seconds only, these channels may get no pause until Phase 8 (desktop: Phase 5) | P7-2 for the TV, D4-2 for the desktop |
 
 ## 4. Work packages
 
 Each work package is one GitHub issue, with the id in its title, and one pull
-request. A phase is a milestone.
+request. A phase is a milestone. These are the TV app's packages; the desktop
+app's are D4-1 to D5-3 in `docs/PLAN-DESKTOP.md`.
 
 ### Phase 7 — Live pause
 
 | Id | Work package |
 |---|---|
-| P7-1 | Proof, with throwaway code on the TV and the desktop. It measures the list under Not measured and checks the TV remote's keys (O1). The results go into section 2 |
-| P7-2 | TV: pause on every live channel. The pause key, the banner while paused and while behind live, Back to live, and the return to live with a message when the kept part runs out |
-| P7-3 | TV: long pause on archive channels. The timeshift stream from the paused picture, exact by timestamp; steps back and forward; a step forward past the newest picture returns to live. A channel change and the app going to the background follow the catch-up rules |
-| P7-4 | Desktop: the same as P7-2, with Space, the keyboard's play key and the mouse |
-| P7-5 | Desktop: the same as P7-3 |
-| P7-6 | Release. Both apps are compared screen by screen; then the TV build goes to the Play internal test track and the desktop builds to the draft release |
+| P7-1 | Proof, with throwaway code on the TV. It measures the list under Not measured for Media3 and checks the TV remote's keys (O1). The results go into section 2 |
+| P7-2 | Pause on every live channel. The pause key, the banner while paused and while behind live, Back to live, and the return to live with a message when the kept part runs out |
+| P7-3 | Long pause on archive channels. The timeshift stream from the paused picture, exact by timestamp; steps back and forward; a step forward past the newest picture returns to live. A channel change and the app going to the background follow the catch-up rules |
+| P7-4 | Release: the TV build on the Play internal test track |
 
 ### Phase 8 — Long pause without an archive
 
 | Id | Work package |
 |---|---|
-| P8-1 | Proof. On the streamer: Media3 playing a file that is still being written, the free space and the write speed. On the desktop: mpv's disk cache. It decides O2 |
-| P8-2 | TV: the live stream goes through a file on the device, and the pause lasts up to the O2 limit. The file is deleted on a channel change, on leaving the screen, and at the app's next start |
-| P8-3 | Desktop: the same, by the method P8-1 proved |
-| P8-4 | Release, as P7-6 |
+| P8-1 | Proof on the streamer: Media3 playing a file that is still being written, the free space and the write speed. It decides O2 for the TV |
+| P8-2 | The live stream goes through a file on the device, and the pause lasts up to the O2 limit. The file is deleted on a channel change, on leaving the screen, and at the app's next start |
+| P8-3 | Release, as P7-4 |
 
 ## 5. Effect on the other plans
 
@@ -131,8 +134,9 @@ request. A phase is a milestone.
   catalog (G1-2, G1-3) keeps both for Xtream playlists. Channels of an M3U
   playlist have no archive: they get the short pause, and the long pause of
   Phase 8.
-- **WTV-desktop** (`docs/PLAN-DESKTOP.md`). Its work packages do not change.
-  The desktop part of live pause is P7-4, P7-5 and P8-3 here.
+- **WTV-desktop** (`docs/PLAN-DESKTOP.md`). It gets two phases: Phase 4 for
+  live pause and Phase 5 for the long pause without an archive. Its earlier
+  work packages do not change.
 
 ## 6. Later
 

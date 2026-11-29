@@ -139,6 +139,28 @@ request. A phase is a milestone.
 |---|---|
 | D3-1 | The same code built on GitHub's Windows machines, tested on a PC, with an installer |
 
+### Phase 4 — Live pause
+
+Pause a live channel and play on from the same picture. The product, the
+architecture, the provider measurements and the open points are in
+`docs/PLAN-LIVE-PAUSE.md`, which also holds the TV app's packages (P7-1 to
+P8-3). Planned on 2026-11-29.
+
+| Id | Work package |
+|---|---|
+| D4-1 | Proof, with throwaway code. For mpv it measures the list under Not measured in `docs/PLAN-LIVE-PAUSE.md`: the paused picture's timestamp, steps in a timeshift stream with no end, and how long mpv holds a paused live stream |
+| D4-2 | Pause on every live channel, with Space, the keyboard's play key and the mouse. The banner while paused and while behind live, Back to live, and the return to live with a message when the kept part runs out |
+| D4-3 | Long pause on archive channels. The provider's timeshift stream from the paused picture, exact by timestamp; steps back and forward; a step forward past the newest picture returns to live. A channel change and a hidden window follow the catch-up rules |
+| D4-4 | Release: the desktop builds on the draft release. If the TV's Phase 7 is built by then, the two live screens are compared first |
+
+### Phase 5 — Long pause without an archive
+
+| Id | Work package |
+|---|---|
+| D5-1 | Proof: mpv's disk cache holding a paused live stream, its size on disk and what happens when it is full. It decides O2 of `docs/PLAN-LIVE-PAUSE.md` for the desktop |
+| D5-2 | A paused live stream is kept on the computer's disk, by the method D5-1 proved, up to the O2 limit. What was kept is deleted on a channel change, on leaving the screen, and at the app's next start |
+| D5-3 | Release, as D4-4 |
+
 ## 5. Effect on WTV-public
 
 - G2-7 deletes the server's catalog copy. Desktop version 1 reads that copy, so
@@ -155,4 +177,3 @@ Not in this plan:
 - Auto-update.
 - Voice search, which `docs/PLAN.md` had planned for the web version.
 - A public release.
-- Pausing live TV. It is planned for both apps in `docs/PLAN-LIVE-PAUSE.md`.
