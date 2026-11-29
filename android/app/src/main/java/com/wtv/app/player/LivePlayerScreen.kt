@@ -59,10 +59,16 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.TimestampAdjuster
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import androidx.media3.extractor.ts.TsExtractor
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.MaterialTheme
@@ -75,6 +81,7 @@ import com.wtv.app.data.channelByNumber
 import com.wtv.app.ui.live.NumberOverlay
 import com.wtv.app.ui.live.rememberNumberEntry
 import com.wtv.app.ui.theme.WtvColors
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -95,9 +102,16 @@ import kotlinx.coroutines.delay
  * Pause, on channels that keep an archive: OK held pauses the live picture (a
  * short OK opens the channel list, as before), and the remote's play and pause
  * keys do too. The picture is then behind live: the banner says how far and
- * stays while paused, OK plays and pauses, and Back returns to live. So does
- * the end of the stream, if the provider closed it meanwhile, and the banner
- * says so. The remote has no play key (P7-1), so OK held is the way.
+ * stays while paused, OK plays and pauses, Left and Right step as in
+ * catch-up, and Back returns to live. So does a step forward near live. The
+ * remote has no play key (P7-1), so OK held is the way.
+ *
+ * Media3 holds 50 s of a paused stream. Past what it holds, the picture comes
+ * from the provider's archive of the channel, asked as a file of known length
+ * so Media3 can step in it, and found by the stream's own timestamps (P7-1):
+ * when the live stream ends during the pause, on a step out of what is held,
+ * and when the app comes back from the background. Where that cannot be (no
+ * guide gives the provider's clock), live comes back and the banner says why.
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -139,16 +153,55 @@ fun LivePlayerScreen(
     // time line) and the clock then, for how far behind; the time behind; and whether live came back because
     // the stream ended meanwhile.
     var behind by remember { mutableStateOf(false) }
+    // Live's newest picture at the first pause: its timestamp (µs, the stream's own) and the clock then (ms).
     var edge by remember { mutableStateOf(0L to 0L) }
+    // Behind live, on the archive: the picture still to find in it (timestamp µs, and ms from the window's start by
+    // the clock), whether to stay paused once there, what puts this archive's timestamps on live's (µs; 0 where they
+    // are the same), where the last stream of the archive ended, and the picture when the app went to the background.
+    var onArchive by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<Pair<Long, Long>?>(null) }
+    var resumePaused by remember { mutableStateOf(false) }
+    var lineUs by remember { mutableLongStateOf(0L) }
+    var endedAt by remember { mutableStateOf<Long?>(null) }
+    var hiddenAt by remember { mutableStateOf<Long?>(null) }
     var gap by remember { mutableLongStateOf(0L) }
     var ranOut by remember { mutableStateOf(false) }
     // Bumped to open live again, at the live picture.
     var liveAgain by remember { mutableIntStateOf(0) }
 
+    val clockOf = remember { StreamClock() }
     val player = remember {
         // Media3's own user agent, as for movies: the stream server blocks the API client's.
         val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
-        ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(http)).build().apply { playWhenReady = true }
+        ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(http, clockOf.extractors)).build().apply { playWhenReady = true }
+    }
+    // A live channel's archive as a file of known length (a range from its start): Media3 steps in it only so (P7-1).
+    val archiveSource = remember {
+        val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(mapOf("Range" to "bytes=0-"))
+        ProgressiveMediaSource.Factory(http, clockOf.extractors)
+    }
+    // The open stream's own timestamp (µs, on live's time line) at `ms` of its positions; null before its first picture.
+    fun rawUs(ms: Long = player.currentPosition): Long? = clockOf.offsetUs?.let { ms * 1000 + it + lineUs }
+
+    // Behind live: opens the archive at the picture `target` (µs), paused if the picture is. False where it cannot:
+    // the provider's clock is not known (no guide), or the picture is so new the archive may not hold it yet.
+    fun shift(target: Long): Boolean {
+        val offset = providerClockOffset(guide) ?: return false
+        val (raw, at) = edge
+        // When the picture was live's newest.
+        val aired = at + (target - raw) / 1000
+        if (System.currentTimeMillis() - aired < ARCHIVE_LAG_MS) return false
+        // The start of a window is a whole minute and loose: the minute before holds the picture.
+        val start = aired / 60_000 * 60 - 60
+        pending = target to (aired - start * 1000)
+        resumePaused = paused || !player.playWhenReady
+        onArchive = true
+        lineUs = 0L
+        error = null
+        player.playWhenReady = false
+        player.setMediaSource(archiveSource.createMediaSource(MediaItem.fromUri(liveShiftUrl(login, channel.extId, start, offset))))
+        player.prepare()
+        return true
     }
     LaunchedEffect(channel.id, catchup, liveAgain) {
         error = null
@@ -157,6 +210,10 @@ fun LivePlayerScreen(
         // A new stream starts at the live picture: the pause is dropped.
         behind = false
         gap = 0L
+        onArchive = false
+        pending = null
+        lineUs = 0L
+        endedAt = null
         val url = catchup?.let { timeshiftUrl(login, channel.extId, it) } ?: streamUrl(login, StreamKind.Live, channel.extId, "ts")
         player.setMediaItem(MediaItem.fromUri(url))
         player.prepare()
@@ -248,8 +305,10 @@ fun LivePlayerScreen(
     // How far behind live, by the clock since the first pause: Media3 stops reading a paused stream after 50 s (P7-1).
     LaunchedEffect(behind) {
         while (behind) {
-            val (pts, at) = edge
-            gap = ((System.currentTimeMillis() - at) - (player.currentPosition - pts)).coerceAtLeast(0L)
+            val (raw, at) = edge
+            // Not while the archive is still looking for the picture: its position is not the picture's yet.
+            val now = rawUs()
+            if (now != null && pending == null) gap = ((System.currentTimeMillis() - at) - (now - raw) / 1000).coerceAtLeast(0L)
             delay(POSITION_TICK_MS)
         }
     }
@@ -266,11 +325,14 @@ fun LivePlayerScreen(
         // Live: paused in the background, and back to the live edge on return.
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> player.stop()
+                Lifecycle.Event.ON_STOP -> {
+                    hiddenAt = if (behind) pending?.first ?: rawUs() else null
+                    player.stop()
+                }
                 // Not on the first start (the observer is told at once): nothing is set yet. Behind live, the
-                // stream is gone: live again.
+                // stream is gone: the archive from the same picture, or live again.
                 Lifecycle.Event.ON_START -> when {
-                    behind -> liveAgain++
+                    behind -> hiddenAt.let { at -> if (at == null || !shift(at)) liveAgain++ }
                     player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0 -> player.prepare()
                 }
                 else -> Unit
@@ -284,10 +346,33 @@ fun LivePlayerScreen(
                     catchup = null
                     bannerAt++
                 }
-                // Behind live, the provider closed the stream and what Media3 kept has played: live again, and why.
+                // The archive has opened: to the picture, by its timestamp.
+                val find = pending
+                if (state == Player.STATE_READY && find != null) {
+                    val first = clockOf.offsetUs
+                    if (first != null) {
+                        val (target, fromStart) = find
+                        val wanted = (target - first) / 1000
+                        // On most channels the archive shares live's timestamps; where it is far off (3 of the 16
+                        // channels measured), the clock places the picture, to within the provider's loose minute.
+                        val at = if (abs(wanted - fromStart) <= SAME_LINE_MS) wanted else fromStart.also { lineUs = target - (it * 1000 + first) }
+                        pending = null
+                        val length = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+                        player.seekTo(if (length != null) at.coerceIn(0L, length) else at.coerceAtLeast(0L))
+                        player.playWhenReady = !resumePaused
+                    }
+                }
+                // Behind live, the stream ended: the provider closed live, or the archive's file ran out. The
+                // archive goes on from that picture; not from one that ended no further than the last, which
+                // would end again. Else live again, and why.
                 if (state == Player.STATE_ENDED && catchup == null && behind) {
-                    liveAgain++
-                    ranOut = true
+                    val at = rawUs()
+                    val last = endedAt
+                    endedAt = at
+                    if (at == null || (last != null && at <= last + END_MARGIN_MS * 1000) || !shift(at)) {
+                        liveAgain++
+                        ranOut = true
+                    }
                     bannerAt++
                 }
                 // A stall that ends: the picture is back, so the failed banner goes (after its usual few seconds).
@@ -299,7 +384,8 @@ fun LivePlayerScreen(
 
             // Paused follows the player, whatever paused it.
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                paused = (catchup != null || behind) && !playWhenReady
+                // While the archive looks for the picture it is held, which is not the viewer's pause.
+                paused = (catchup != null || behind) && !(if (pending != null) !resumePaused else playWhenReady)
             }
 
             override fun onPlayerError(e: PlaybackException) {
@@ -355,11 +441,25 @@ fun LivePlayerScreen(
             catchup != null || behind -> player.playWhenReady = !player.playWhenReady
             channel.archiveDays > 0 && player.playbackState == Player.STATE_READY -> {
                 behind = true
-                edge = player.bufferedPosition to System.currentTimeMillis()
+                edge = (rawUs(player.bufferedPosition) ?: 0L) to System.currentTimeMillis()
                 player.playWhenReady = false
             }
         }
         bannerAt++
+    }
+
+    // Behind live, a step: inside the archive's file a seek; out of it, or on the live stream (Media3 cannot seek
+    // in it), the archive from the new picture. Near live a step forward is live again.
+    fun stepBehind(forward: Boolean, held: Boolean) {
+        val step = (if (held) SEEK_HELD_MS else SEEK_MS) * if (forward) 1 else -1
+        val raw = pending?.first ?: rawUs() ?: return
+        val length = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+        val to = player.currentPosition + step
+        when {
+            onArchive && pending == null && player.playerError == null && length != null && to >= 0 && to <= length - END_MARGIN_MS -> player.seekTo(to)
+            shift(raw + step * 1000) -> Unit
+            forward -> liveAgain++
+        }
     }
 
     // OK is read on its release: held, it pauses instead of opening the list.
@@ -371,10 +471,15 @@ fun LivePlayerScreen(
     // returns to live).
     var lastStepAt by remember { mutableLongStateOf(0L) }
     fun seek(forward: Boolean, event: AndroidKeyEvent): Boolean {
-        if (catchup == null) return false
+        if (catchup == null && !behind) return false
         val held = event.repeatCount >= HELD_REPEATS
         if (event.repeatCount > 0 && event.eventTime - lastStepAt < HELD_STEP_GAP_MS) return true
         lastStepAt = event.eventTime
+        if (behind) {
+            stepBehind(forward, held)
+            bannerAt++
+            return true
+        }
         val length = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
         val to = nextPosition(player.currentPosition, length, forward, held)
         if (to != player.currentPosition) player.seekTo(to)
@@ -690,18 +795,12 @@ private fun BoxScope.Banner(
                         }
                     }
                 }
-                if (catchup != null) {
+                if (catchup != null || behind != null) {
                     Text(stringResource(R.string.live_catchup_hint), style = MaterialTheme.typography.bodySmall, color = WtvColors.TextMuted)
                 }
-                if (catchup == null) {
+                if (catchup == null && behind == null) {
                     Text(
-                        stringResource(
-                            when {
-                                behind != null -> R.string.live_behind_hint
-                                channel.archiveDays > 0 -> R.string.live_earlier_hint
-                                else -> R.string.live_guide_hint
-                            },
-                        ),
+                        stringResource(if (channel.archiveDays > 0) R.string.live_earlier_hint else R.string.live_guide_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = WtvColors.TextMuted,
                     )
@@ -767,6 +866,28 @@ private const val STALLED = "TIMEOUT"
 private const val SEEK_MS = 30_000L
 /** Held for this many key repeats (about a second), a step is 2 minutes. */
 private const val HELD_REPEATS = 10
+
+/** A picture newer than this may not be in the channel's archive yet, and is not asked of it (49 s at most measured). */
+private const val ARCHIVE_LAG_MS = 120_000L
+
+/** An archive whose timestamps are further than this from live's has its own time line (D4-3). */
+private const val SAME_LINE_MS = 180_000L
+
+/**
+ * The open stream's TS timestamps. Media3 counts positions from a stream's first picture; this gives back the
+ * stream's own timestamps, which live and the channel's archive share (P7-1).
+ */
+@OptIn(UnstableApi::class)
+private class StreamClock {
+    @Volatile private var adjuster: TimestampAdjuster? = null
+
+    val extractors = ExtractorsFactory {
+        arrayOf<Extractor>(TsExtractor(TsExtractor.MODE_SINGLE_PMT, TimestampAdjuster(0).also { adjuster = it }, DefaultTsPayloadReaderFactory()))
+    }
+
+    /** What to add to a position (µs) for the stream's own timestamp; null before its first picture. */
+    val offsetUs: Long? get() = adjuster?.takeIf { it.isInitialized }?.let { -it.timestampOffsetUs }
+}
 
 /** OK held pauses live: at the system's long press, as the cards' hold, or after this if a remote marks none. */
 private const val OK_HELD_MS = 700L

@@ -116,7 +116,6 @@
     <string name="live_next">Next  %1$s  %2$s</string>
     <string name="live_earlier">Earlier programmes</string>
     <string name="live_earlier_hint">▲  Earlier programmes    ▼  Guide    ◀ ▶  Channels    OK  Channel list    Hold OK  Pause</string>
-    <string name="live_behind_hint">OK  Play or pause    Back  To live</string>
     <string name="live_paused_behind">Paused · %1$s behind live</string>
     <string name="live_behind">%1$s behind live · Back returns to live</string>
     <string name="live_pause_ran_out">Back to live: the pause was longer than the app keeps</string>

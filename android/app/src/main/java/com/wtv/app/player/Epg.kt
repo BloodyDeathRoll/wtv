@@ -44,6 +44,16 @@ internal fun playable(programmes: List<Programme>, now: Long): List<Programme> =
         .distinctBy { it.start }
         .sortedByDescending { it.start }
 
+/**
+ * How far the provider's clock is ahead of UTC, in seconds: a programme's start as the provider wrote it, read
+ * as UTC, less its true start. Null when no programme of `guide` has both. So no time zone is guessed.
+ */
+internal fun providerClockOffset(guide: List<Programme>): Long? = guide.firstNotNullOfOrNull { p ->
+    val m = Regex("""^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})""").find(p.providerStart ?: return@firstNotNullOfOrNull null)
+        ?: return@firstNotNullOfOrNull null
+    runCatching { java.time.LocalDateTime.parse("${m.groupValues[1]}T${m.groupValues[2]}").toEpochSecond(java.time.ZoneOffset.UTC) - p.start }.getOrNull()
+}
+
 /** "2026-11-18 07:40:00" as day, hour and minute; null when it is not that shape. */
 internal fun providerStartParts(text: String?): Triple<String, String, String>? =
     Regex("""^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})""").find(text ?: return null)?.destructured?.let { (d, h, m) -> Triple(d, h, m) }

@@ -81,6 +81,19 @@ class EpgTest {
         assertNull(timeshiftUrl(login, 42, p.copy(providerStart = "yesterday")))
     }
 
+    @Test fun `a live channel's archive - the provider's clock from the guide, and the address of a window by it`() {
+        val login = ProviderLogin("http://tv.example:80/", "u ser", "p/w")
+        // 2026-11-18 05:10 UTC, which the provider writes as 07:10: its clock is two hours ahead.
+        val start = 1794978600L
+        fun p(text: String?) = Programme("x", null, start, start + 1800, providerStart = text)
+        assertEquals(7200L, providerClockOffset(listOf(p(null), p("yesterday"), p("2026-11-18 07:10:00"))))
+        assertNull(providerClockOffset(listOf(p(null))))
+        assertNull(providerClockOffset(emptyList()))
+        // From the minute, in the provider's time; also over midnight there.
+        assertEquals("http://tv.example:80/timeshift/u%20ser/p%2Fw/120/2026-11-18:07-27/42.ts", liveShiftUrl(login, 42, start + 17 * 60 + 59, 7200))
+        assertEquals("http://tv.example:80/timeshift/u%20ser/p%2Fw/120/2026-11-19:00-10/42.ts", liveShiftUrl(login, 42, start + 17 * 3600, 7200))
+    }
+
     @Test fun `playable - archived, over, with a usable start, one per start, newest first`() {
         fun p(start: Long, archived: Boolean = true, text: String? = "2026-11-18 07:10:00") = Programme("p$start", null, start, start + 100, archived, text)
         val list = listOf(p(100), p(300), p(300), p(500), p(200, archived = false), p(400, text = "soon"), p(1000))
