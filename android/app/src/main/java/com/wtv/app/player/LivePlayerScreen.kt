@@ -185,20 +185,29 @@ fun LivePlayerScreen(
 
     // Behind live: opens the archive at the picture `target` (µs), paused if the picture is. False where it cannot:
     // the provider's clock is not known (no guide), or the picture is so new the archive may not hold it yet.
-    fun shift(target: Long): Boolean {
+    //
+    // `nearest`: a picture too new is replaced by the newest the archive surely holds, for a step back near live.
+    fun shift(target: Long, nearest: Boolean = false): Boolean {
         val offset = providerClockOffset(guide) ?: return false
         val (raw, at) = edge
+        val newest = System.currentTimeMillis() - ARCHIVE_LAG_MS
         // When the picture was live's newest.
-        val aired = at + (target - raw) / 1000
-        if (System.currentTimeMillis() - aired < ARCHIVE_LAG_MS) return false
+        var aired = at + (target - raw) / 1000
+        var picture = target
+        if (aired > newest) {
+            if (!nearest) return false
+            aired = newest
+            picture = raw + (newest - at) * 1000
+        }
         // The start of a window is a whole minute and loose: the minute before holds the picture.
         val start = aired / 60_000 * 60 - 60
-        pending = target to (aired - start * 1000)
+        pending = picture to (aired - start * 1000)
         resumePaused = paused || !player.playWhenReady
         onArchive = true
         lineUs = 0L
         error = null
         player.playWhenReady = false
+        clockOf.reset()
         player.setMediaSource(archiveSource.createMediaSource(MediaItem.fromUri(liveShiftUrl(login, channel.extId, start, offset))))
         player.prepare()
         return true
@@ -215,6 +224,7 @@ fun LivePlayerScreen(
         lineUs = 0L
         endedAt = null
         val url = catchup?.let { timeshiftUrl(login, channel.extId, it) } ?: streamUrl(login, StreamKind.Live, channel.extId, "ts")
+        clockOf.reset()
         player.setMediaItem(MediaItem.fromUri(url))
         player.prepare()
         player.play()
@@ -432,16 +442,17 @@ fun LivePlayerScreen(
     }
 
     // Live at the live picture, on a channel that keeps an archive, with a picture to pause on.
-    fun canPause() = catchup == null && !behind && channel.archiveDays > 0 && player.playbackState == Player.STATE_READY
+    // And its timestamps known: the time behind and the archive go by them.
+    fun canPause() = catchup == null && !behind && channel.archiveDays > 0 && player.playbackState == Player.STATE_READY && clockOf.offsetUs != null
 
     // Pause and play: catch-up, and live on a channel that keeps an archive. A live channel that has not
     // started has no picture to pause on.
     fun toggle() {
         when {
             catchup != null || behind -> player.playWhenReady = !player.playWhenReady
-            channel.archiveDays > 0 && player.playbackState == Player.STATE_READY -> {
+            canPause() -> {
                 behind = true
-                edge = (rawUs(player.bufferedPosition) ?: 0L) to System.currentTimeMillis()
+                edge = rawUs(player.bufferedPosition)!! to System.currentTimeMillis()
                 player.playWhenReady = false
             }
         }
@@ -455,9 +466,11 @@ fun LivePlayerScreen(
         val raw = pending?.first ?: rawUs() ?: return
         val length = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
         val to = player.currentPosition + step
+        // A step is the viewer's: where the archive ended before no longer holds the next end back.
+        endedAt = null
         when {
             onArchive && pending == null && player.playerError == null && length != null && to >= 0 && to <= length - END_MARGIN_MS -> player.seekTo(to)
-            shift(raw + step * 1000) -> Unit
+            shift(raw + step * 1000, nearest = !forward) -> Unit
             forward -> liveAgain++
         }
     }
@@ -887,6 +900,11 @@ private class StreamClock {
 
     /** What to add to a position (µs) for the stream's own timestamp; null before its first picture. */
     val offsetUs: Long? get() = adjuster?.takeIf { it.isInitialized }?.let { -it.timestampOffsetUs }
+
+    /** Before a new stream: the last one's timestamps no longer hold. */
+    fun reset() {
+        adjuster = null
+    }
 }
 
 /** OK held pauses live: at the system's long press, as the cards' hold, or after this if a remote marks none. */
