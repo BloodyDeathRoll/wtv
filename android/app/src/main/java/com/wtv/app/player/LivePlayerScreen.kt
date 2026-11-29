@@ -111,7 +111,8 @@ import kotlinx.coroutines.delay
  * so Media3 can step in it, and found by the stream's own timestamps (P7-1):
  * when the live stream ends during the pause, on a step out of what is held,
  * and when the app comes back from the background. Where that cannot be (no
- * guide gives the provider's clock), live comes back and the banner says why.
+ * guide gives the provider's clock), live comes back; when the stream ended,
+ * the banner says why.
  */
 @OptIn(UnstableApi::class)
 @Composable
