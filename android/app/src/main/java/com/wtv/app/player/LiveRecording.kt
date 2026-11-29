@@ -12,8 +12,8 @@ import java.io.RandomAccessFile
 
 /**
  * A live channel without an archive, written to a file on the device while it is paused (P8-1): the pause plays
- * on from the file. The file is the app's own and only one exists: it is deleted when the recording stops and at
- * the next start of a recording. It stops at [MAX_BYTES], when the device has less than [MIN_FREE_BYTES] left, and
+ * on from the file. The file is the app's own and only one exists: [delete] stops the recording and deletes it,
+ * and a new recording starts with it. It stops at [MAX_BYTES], when the device has less than [MIN_FREE_BYTES] left, and
  * when the provider closes the stream.
  */
 @OptIn(UnstableApi::class)
@@ -29,52 +29,47 @@ class LiveRecording(private val file: File) {
     @Volatile var firstUs: Long? = null
         private set
 
-    @Volatile private var stopped = false
-    private var thread: Thread? = null
+    // Each recording's number: a writer of an older one, still in a read the network holds, changes nothing when
+    // that read returns. So a stop never waits for it.
+    @Volatile private var run = 0
 
-    /** Starts writing `url`; a recording before it is dropped. */
+    /** Starts writing `url`; a recording before it is dropped. Never waits on the network. */
     fun start(url: String) {
-        stop()
-        file.delete()
-        written = 0L
-        firstUs = null
-        stopped = false
+        delete()
+        val mine = run
         recording = true
-        thread = Thread({
+        Thread({
             // Media3's own reader: the stream server takes its user agent and blocks the API client's.
             val source = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).createDataSource()
             runCatching {
                 source.open(DataSpec(Uri.parse(url)))
+                // An older writer's file, if it is still open, is a file of its own: the name was deleted under it.
                 file.outputStream().use { out ->
                     val buffer = ByteArray(64 * 1024)
-                    var head = ByteArray(0)
-                    while (!stopped && written < MAX_BYTES && file.parentFile!!.usableSpace > MIN_FREE_BYTES) {
+                    val head = java.io.ByteArrayOutputStream()
+                    var count = 0L
+                    while (run == mine && count < MAX_BYTES && file.parentFile!!.usableSpace > MIN_FREE_BYTES) {
                         val n = source.read(buffer, 0, buffer.size)
-                        if (n == C.RESULT_END_OF_INPUT) break
+                        if (n == C.RESULT_END_OF_INPUT || run != mine) break
                         out.write(buffer, 0, n)
-                        if (firstUs == null && head.size < HEAD_BYTES) {
-                            head += buffer.copyOf(n)
-                            firstVideoPtsUs(head)?.let { firstUs = it }
+                        count += n
+                        if (firstUs == null && head.size() < HEAD_BYTES) {
+                            head.write(buffer, 0, n)
+                            firstVideoPtsUs(head.toByteArray())?.let { found -> if (run == mine) firstUs = found }
                         }
-                        written += n
+                        if (run == mine) written = count
                     }
                 }
             }
             runCatching { source.close() }
-            recording = false
-        }, "live-recording").apply { start() }
+            if (run == mine) recording = false
+        }, "live-recording").start()
     }
 
-    /** Stops writing; what was written stays until [delete]. */
-    fun stop() {
-        stopped = true
-        thread?.join(2000)
-        thread = null
-        recording = false
-    }
-
+    /** Stops the recording and deletes its file, at once: a writer still in a read ends when the read does. */
     fun delete() {
-        stop()
+        run++
+        recording = false
         file.delete()
         written = 0L
         firstUs = null
@@ -106,7 +101,13 @@ class LiveRecording(private val file: File) {
                     return n
                 }
                 if (!recording) return C.RESULT_END_OF_INPUT
-                Thread.sleep(20)
+                try {
+                    Thread.sleep(20)
+                } catch (e: InterruptedException) {
+                    // Media3 cancels a load so; it expects an IOException.
+                    Thread.currentThread().interrupt()
+                    throw java.io.InterruptedIOException()
+                }
             }
         }
 
