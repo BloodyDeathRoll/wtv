@@ -1,7 +1,8 @@
 /**
  * TMDB metadata in English and Hebrew (P1-4), for titles with a TMDB id:
- * title, synopsis, genres, certification, rating, images, cast, and per
- * episode the name, synopsis and still. Run after `details.ts`.
+ * title, synopsis, genres, certification, rating, images, cast, crew
+ * (directors, writers, series creators: P9-1), and per episode the name,
+ * synopsis and still. Run after `details.ts`.
  *
  * A movie costs one TMDB call; a series one, plus two per season the
  * provider has (English and Hebrew episode names).
@@ -13,7 +14,7 @@
 
 import { createDb, type Db, type Row } from './db.ts'
 import { pool } from './pool.ts'
-import { createTmdb, type Tmdb, type TmdbCastMember, type TmdbMovieFull, type TmdbSeriesFull } from './tmdb.ts'
+import { createTmdb, type Tmdb, type TmdbCastMember, type TmdbCrewMember, type TmdbMovieFull, type TmdbSeriesFull } from './tmdb.ts'
 
 export interface Pending {
   id: number
@@ -35,6 +36,8 @@ export interface EnrichReport {
 
 /** Cast members kept per title. */
 const CAST = 15
+/** Directors, and writers, kept per series: those with the most episodes. */
+const SERIES_CREW = 10
 /** Certification countries, in order of preference. */
 const CERT_COUNTRIES = ['US', 'IL', 'GB']
 const MOVIE_PARALLEL = 6
@@ -83,6 +86,58 @@ export function topCast(cast: TmdbCastMember[]): TmdbCastMember[] {
     .slice(0, CAST)
 }
 
+export type CrewRole = 'director' | 'writer' | 'creator'
+
+export interface CrewLink {
+  id: number
+  name: string
+  profile_path: string | null
+  role: CrewRole
+}
+
+type Person = Pick<CrewLink, 'id' | 'name' | 'profile_path'>
+
+/** One link per person and role, in the order given. */
+function links(role: CrewRole, people: Person[]): CrewLink[] {
+  const seen = new Set<number>()
+  return people.filter(p => !seen.has(p.id) && seen.add(p.id)).map(p => ({ id: p.id, name: p.name, profile_path: p.profile_path, role }))
+}
+
+/** A movie's directors and writers. A writer is anyone in TMDB's Writing department: screenplay, story, the book. */
+export function movieCrew(crew: TmdbCrewMember[]): CrewLink[] {
+  return [
+    ...links('director', crew.filter(c => c.job === 'Director')),
+    ...links('writer', crew.filter(c => c.department === 'Writing')),
+  ]
+}
+
+/**
+ * A series' creators, and its directors and writers with the most episodes,
+ * [SERIES_CREW] of each. A tie goes to the lower TMDB id, so a later run keeps
+ * the same people.
+ */
+export function seriesCrew(s: Pick<TmdbSeriesFull, 'created_by' | 'aggregate_credits'>): CrewLink[] {
+  const crew = s.aggregate_credits.crew ?? []
+  // A person listed twice counts once, with the episodes added up.
+  const most = (people: { person: Person; episodes: number }[]) => {
+    const byId = new Map<number, { person: Person; episodes: number }>()
+    for (const p of people) byId.set(p.person.id, { person: p.person, episodes: (byId.get(p.person.id)?.episodes ?? 0) + p.episodes })
+    return [...byId.values()].sort((a, b) => b.episodes - a.episodes || a.person.id - b.person.id).slice(0, SERIES_CREW).map(p => p.person)
+  }
+  // "Director" is one job of the Directing department; the others (script supervisor, assistants) are not directors.
+  const directors = crew
+    .map(c => ({ person: c, episodes: (c.jobs ?? []).filter(j => j.job === 'Director').reduce((sum, j) => sum + j.episode_count, 0) }))
+    .filter(d => d.episodes > 0)
+  const writers = crew.filter(c => c.department === 'Writing').map(c => ({ person: c, episodes: c.total_episode_count ?? 0 }))
+  return [...links('creator', s.created_by ?? []), ...links('director', most(directors)), ...links('writer', most(writers))]
+}
+
+/** A title's row of `title_crew`: the TMDB person ids of each role. */
+function crewRow(titleId: number, crew: CrewLink[]): Row {
+  const ids = (role: CrewRole) => crew.filter(c => c.role === role).map(c => c.id)
+  return { title_id: titleId, directors: ids('director'), writers: ids('writer'), creators: ids('creator') }
+}
+
 const describe = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 export async function enrich(tmdb: Tmdb, db: Db, providerName: string, budgetMs: number, now: () => number = Date.now): Promise<EnrichReport> {
@@ -115,6 +170,7 @@ export async function enrich(tmdb: Tmdb, db: Db, providerName: string, budgetMs:
     const titleRows: Row[] = []
     const people = new Map<number, Row>()
     const castRows: Row[] = []
+    const crewRows: Row[] = []
     const episodeRows: Row[] = []
 
     // The provider's episodes of these series, to attach TMDB's to.
@@ -134,6 +190,7 @@ export async function enrich(tmdb: Tmdb, db: Db, providerName: string, budgetMs:
         if (full === null) {
           // TMDB has no such id: done with empty fields, until the TMDB id changes.
           titleRows.push({ ...base, ...emptyEnrichment, enriched_at: enrichedAt })
+          crewRows.push(crewRow(t.id, []))
           failuresInARow = 0
           return
         }
@@ -188,6 +245,9 @@ export async function enrich(tmdb: Tmdb, db: Db, providerName: string, budgetMs:
           people.set(c.id, { tmdb_id: c.id, name: c.name, profile: c.profile_path })
           castRows.push({ title_id: t.id, person_id: c.id, position, character: blank(c.character) ?? blank(c.roles?.[0]?.character) })
         })
+        const crew = movie ? movieCrew(movie.credits.crew ?? []) : seriesCrew(series!)
+        for (const c of crew) people.set(c.id, { tmdb_id: c.id, name: c.name, profile: c.profile_path })
+        crewRows.push(crewRow(t.id, crew))
         episodeRows.push(...seasonEpisodes)
         failuresInARow = 0
       } catch (err) {
@@ -198,11 +258,13 @@ export async function enrich(tmdb: Tmdb, db: Db, providerName: string, budgetMs:
     })
 
     const doneIds = titles.filter(t => titleRows.some(r => r.ext_id === t.ext_id)).map(t => t.id)
-    // People before cast (foreign key); cast replaced whole; titles last, so a
-    // title is marked enriched only once everything else is stored.
+    // People before cast (foreign key); cast replaced whole, and crew too (one
+    // row a title); titles last, so a title is marked enriched only once
+    // everything else is stored.
     await db.upsert('people', 'tmdb_id', [...people.values()])
     if (doneIds.length > 0) await db.remove('title_cast', `title_id=in.(${doneIds.join(',')})`)
     await db.upsert('title_cast', 'title_id,person_id', castRows)
+    await db.upsert('title_crew', 'title_id', crewRows)
     await db.upsert('episodes', 'title_id,ext_id', episodeRows)
     await db.upsert('titles', 'provider_id,kind,ext_id', titleRows)
     report.done += titleRows.length
