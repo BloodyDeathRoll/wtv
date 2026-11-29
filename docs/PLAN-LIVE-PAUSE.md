@@ -274,6 +274,9 @@ On 2026-11-29, with mpv 0.41 outside the app, then in the app window.
   starts.
 - A paused channel holds one of the provider's 3 streams until its live
   connection closes.
+- On the TV, a recording dropped while its connection is still opening keeps
+  that connection until Media3's network timeout, so for a few seconds after
+  Back and a new pause two streams of the account can be open.
 - Returning to live skips the part the archive has not reached yet: up to 49 s
   on the channels measured (49 s in the first measurement, 46 s in D4-1).
 - The stream's timestamps start again every 26.5 hours. This comes from the

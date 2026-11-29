@@ -20,7 +20,8 @@ import java.io.RandomAccessFile
 class LiveRecording(private val dir: File) {
     // Each recording's number, and its file: a writer of an older recording, still in a call the network holds,
     // has a file of its own and changes none of the shared fields when the call returns. So a stop never waits.
-    private var run = 0
+    // Read without the lock by a reader on Media3's thread; written only under it.
+    @Volatile private var run = 0
     private fun fileOf(n: Int) = File(dir, "$PREFIX$n.ts")
 
     init {
@@ -31,10 +32,6 @@ class LiveRecording(private val dir: File) {
     @Volatile var written = 0L
         private set
 
-    /** Still writing: a reader at the file's end waits for more. */
-    @Volatile var recording = false
-        private set
-
     /** The timestamp (µs) of the file's first video picture; null until it is written. */
     @Volatile var firstUs: Long? = null
         private set
@@ -43,7 +40,6 @@ class LiveRecording(private val dir: File) {
     fun start(url: String) {
         val mine = synchronized(this) {
             delete()
-            recording = true
             run
         }
         val file = fileOf(mine)
@@ -79,9 +75,6 @@ class LiveRecording(private val dir: File) {
                 }
             }
             runCatching { source.close() }
-            synchronized(this) {
-                if (run == mine) recording = false
-            }
             // An older recording's file: nobody reads it any more.
             if (synchronized(this) { run != mine }) file.delete()
         }, "live-recording").start()
@@ -91,16 +84,18 @@ class LiveRecording(private val dir: File) {
     fun delete() = synchronized(this) {
         fileOf(run).delete()
         run++
-        recording = false
         written = 0L
         firstUs = null
     }
 
-    /** The file as Media3 reads it: with the length it has now, so Media3 can step in it (P8-1). */
-    fun dataSource(): BaseDataSource = synchronized(this) { Reader(fileOf(run), written, run) }
+    /**
+     * The file as Media3 reads it: with the length it has now, so Media3 can step in it (P8-1). Only once
+     * [firstUs] is set: the file exists from then on.
+     */
+    fun dataSource(): BaseDataSource = synchronized(this) { Reader(fileOf(run), written) }
 
-    /** Reads up to `length` bytes of the file; at the end of what is written, waits while its recording goes on. */
-    private inner class Reader(private val file: File, private val length: Long, private val mine: Int) : BaseDataSource(false) {
+    /** Reads the first `length` bytes of the file: all written before it was opened. */
+    private class Reader(private val file: File, private val length: Long) : BaseDataSource(false) {
         private var raf: RandomAccessFile? = null
         private var uri: Uri? = null
 
@@ -113,23 +108,12 @@ class LiveRecording(private val dir: File) {
 
         override fun read(buffer: ByteArray, offset: Int, readLength: Int): Int {
             val f = raf ?: return C.RESULT_END_OF_INPUT
-            while (true) {
-                val want = (length - f.filePointer).coerceAtMost(readLength.toLong()).toInt()
-                if (want <= 0) return C.RESULT_END_OF_INPUT
-                val n = f.read(buffer, offset, want)
-                if (n > 0) {
-                    bytesTransferred(n)
-                    return n
-                }
-                if (!recording || run != mine) return C.RESULT_END_OF_INPUT
-                try {
-                    Thread.sleep(20)
-                } catch (e: InterruptedException) {
-                    // Media3 cancels a load so; it expects an IOException.
-                    Thread.currentThread().interrupt()
-                    throw java.io.InterruptedIOException()
-                }
-            }
+            val want = (length - f.filePointer).coerceAtMost(readLength.toLong()).toInt()
+            if (want <= 0) return C.RESULT_END_OF_INPUT
+            val n = f.read(buffer, offset, want)
+            if (n <= 0) return C.RESULT_END_OF_INPUT
+            bytesTransferred(n)
+            return n
         }
 
         override fun getUri() = uri
