@@ -250,8 +250,9 @@ class MpvEngine extends VideoEngine {
 
   // What mpv may keep of a paused live channel, by its own count: on the channel measured that count grew
   // by 1.6 MB a minute while 36 MB a minute went to disk, so 2.7 hours, more than [keepFor]. On a channel of
-  // a much higher bit rate it may run out first: mpv then stops reading, and the screen returns to live when
-  // what was kept has played (not measured).
+  // a much higher bit rate it may run out first: mpv then stops reading the paused stream, and when the
+  // provider closes it, what was kept plays to its end and the live screen returns to live with its message
+  // (`_onEngine`, the stream ended while behind live). Not measured.
   static const _keepBytes = 256 * 1024 * 1024;
 
   // What mpv may hold while it looks for a picture: the stream from its start to the picture, up to 2 minutes

@@ -205,6 +205,13 @@ On 2026-11-29, with mpv 0.41 outside the app, then in the app window.
 
 - Each part is built twice: Kotlin with Media3 on the TV, Flutter with mpv on
   the desktop.
+- The provider sometimes closes a long live connection. In 4 of 8 runs of 4
+  to 30 minutes on 2026-11-29 it closed one after 4 to 27 minutes, each time
+  while the account had other streams open; the cause was not found, and a
+  second connection to the same channel did not close the first. A paused
+  channel without an archive then keeps only what came before the close:
+  played on, that part plays to its end and live comes back, with the message.
+  The hour of O2 is the most such a pause can last, not a promise.
 - Play after a long pause opens a new stream: a short wait, as when catch-up
   starts.
 - A paused channel holds one of the provider's 3 streams until its live
