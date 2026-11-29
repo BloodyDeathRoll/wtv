@@ -113,6 +113,12 @@ import kotlinx.coroutines.delay
  * and when the app comes back from the background. Where that cannot be (no
  * guide gives the provider's clock), live comes back; when the stream ended,
  * the banner says why.
+ *
+ * On a channel without an archive the pause is kept on the device (P8-1): from
+ * the pause on, the live stream is written to a file, and past what Media3
+ * holds the picture comes from that file, found by its timestamps. Such a pause
+ * lasts an hour at most, then plays on by itself and the banner says why; it is
+ * offered only while the device has room for it.
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -160,13 +166,16 @@ fun LivePlayerScreen(
     // the clock), whether to stay paused once there, what puts this archive's timestamps on live's (µs; 0 where they
     // are the same), where the last stream of the archive ended, and the picture when the app went to the background.
     var onArchive by remember { mutableStateOf(false) }
-    var pending by remember { mutableStateOf<Pair<Long, Long>?>(null) }
+    // The third: found by the timestamp alone (the device's own recording), not checked against the clock.
+    var pending by remember { mutableStateOf<Triple<Long, Long, Boolean>?>(null) }
     var resumePaused by remember { mutableStateOf(false) }
     var lineUs by remember { mutableLongStateOf(0L) }
     var endedAt by remember { mutableStateOf<Long?>(null) }
     var hiddenAt by remember { mutableStateOf<Long?>(null) }
     var gap by remember { mutableLongStateOf(0L) }
     var ranOut by remember { mutableStateOf(false) }
+    // The pause on a channel without an archive reached its hour and played on: the banner says why.
+    var limited by remember { mutableStateOf(false) }
     // Bumped to open live again, at the live picture.
     var liveAgain by remember { mutableIntStateOf(0) }
 
@@ -181,14 +190,39 @@ fun LivePlayerScreen(
         val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(mapOf("Range" to "bytes=0-"))
         ProgressiveMediaSource.Factory(http, clockOf.extractors)
     }
+    // A channel without an archive, paused: the live stream written to the device. One file, the app's own; one left
+    // by a stop of the app goes at once.
+    val recording = remember { LiveRecording(java.io.File(context.cacheDir, "live-pause.ts")).also { it.delete() } }
     // The open stream's own timestamp (µs, on live's time line) at `ms` of its positions; null before its first picture.
     fun rawUs(ms: Long = player.currentPosition): Long? = clockOf.offsetUs?.let { ms * 1000 + it + lineUs }
+
+    // Behind live on a channel without an archive: opens the recording at the picture `target` (µs), or at its first
+    // picture if it begins later; paused if the picture is. False when nothing is recorded yet, or the picture is so
+    // near live that live is the way.
+    fun shiftToRecording(target: Long): Boolean {
+        val first = recording.firstUs ?: return false
+        val picture = target.coerceAtLeast(first)
+        val (raw, at) = edge
+        if (System.currentTimeMillis() - (at + (picture - raw) / 1000) < RECORDING_LIVE_MS) return false
+        pending = Triple(picture, 0L, true)
+        resumePaused = paused || !player.playWhenReady
+        onArchive = true
+        lineUs = 0L
+        error = null
+        player.playWhenReady = false
+        clockOf.reset()
+        val source = ProgressiveMediaSource.Factory({ recording.dataSource() }, clockOf.extractors)
+        player.setMediaSource(source.createMediaSource(MediaItem.fromUri("file:live-pause")))
+        player.prepare()
+        return true
+    }
 
     // Behind live: opens the archive at the picture `target` (µs), paused if the picture is. False where it cannot:
     // the provider's clock is not known (no guide), or the picture is so new the archive may not hold it yet.
     //
     // `nearest`: a picture too new is replaced by the newest the archive surely holds, for a step back near live.
     fun shift(target: Long, nearest: Boolean = false): Boolean {
+        if (channel.archiveDays == 0) return shiftToRecording(target)
         val offset = providerClockOffset(guide) ?: return false
         val (raw, at) = edge
         val newest = System.currentTimeMillis() - ARCHIVE_LAG_MS
@@ -202,7 +236,7 @@ fun LivePlayerScreen(
         }
         // The start of a window is a whole minute and loose: the minute before holds the picture.
         val start = aired / 60_000 * 60 - 60
-        pending = picture to (aired - start * 1000)
+        pending = Triple(picture, aired - start * 1000, false)
         resumePaused = paused || !player.playWhenReady
         onArchive = true
         lineUs = 0L
@@ -214,6 +248,9 @@ fun LivePlayerScreen(
         return true
     }
     LaunchedEffect(channel.id, catchup, liveAgain) {
+        // A new stream at the live picture: a recording of the pause before it goes.
+        recording.delete()
+        limited = false
         error = null
         paused = false
         position = 0L
@@ -320,6 +357,18 @@ fun LivePlayerScreen(
             // Not while the archive is still looking for the picture: its position is not the picture's yet.
             val now = rawUs()
             if (now != null && pending == null) gap = ((System.currentTimeMillis() - at) - (now - raw) / 1000).coerceAtLeast(0L)
+            if (channel.archiveDays == 0 && pending == null) {
+                // Played on from the live stream: once past the recording's first picture, the recording, before
+                // what Media3 held runs out.
+                val first = recording.firstUs
+                if (!onArchive && player.isPlaying && now != null && first != null && now >= first + RECORDING_SWITCH_MS * 1000) shift(now)
+                // The hour of O2: no more is kept, so the picture plays on, from where it was.
+                if (!player.playWhenReady && gap >= KEEP_FOR_MS) {
+                    player.playWhenReady = true
+                    limited = true
+                    bannerAt++
+                }
+            }
             delay(POSITION_TICK_MS)
         }
     }
@@ -329,6 +378,7 @@ fun LivePlayerScreen(
             delay(BANNER_MS)
             banner = false
             ranOut = false
+            limited = false
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -362,11 +412,11 @@ fun LivePlayerScreen(
                 if (state == Player.STATE_READY && find != null) {
                     val first = clockOf.offsetUs
                     if (first != null) {
-                        val (target, fromStart) = find
+                        val (target, fromStart, exact) = find
                         val wanted = (target - first) / 1000
                         // On most channels the archive shares live's timestamps; where it is far off (3 of the 16
                         // channels measured), the clock places the picture, to within the provider's loose minute.
-                        val at = if (abs(wanted - fromStart) <= SAME_LINE_MS) wanted else fromStart.also { lineUs = target - (it * 1000 + first) }
+                        val at = if (exact || abs(wanted - fromStart) <= SAME_LINE_MS) wanted else fromStart.also { lineUs = target - (it * 1000 + first) }
                         pending = null
                         val length = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
                         player.seekTo(if (length != null) at.coerceIn(0L, length) else at.coerceAtLeast(0L))
@@ -415,6 +465,7 @@ fun LivePlayerScreen(
             lifecycle.removeObserver(observer)
             player.removeListener(listener)
             player.release()
+            recording.delete()
         }
     }
     LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
@@ -444,17 +495,22 @@ fun LivePlayerScreen(
 
     // Live at the live picture, on a channel that keeps an archive, with a picture to pause on.
     // And its timestamps known: the time behind and the archive go by them.
-    fun canPause() = catchup == null && !behind && channel.archiveDays > 0 && player.playbackState == Player.STATE_READY && clockOf.offsetUs != null
+    // Without an archive, the device needs room for the recording.
+    fun canPause() = catchup == null && !behind && player.playbackState == Player.STATE_READY && clockOf.offsetUs != null &&
+        (channel.archiveDays > 0 || context.cacheDir.usableSpace >= LiveRecording.NEEDED_BYTES)
 
     // Pause and play: catch-up, and live on a channel that keeps an archive. A live channel that has not
     // started has no picture to pause on.
     fun toggle() {
         when {
+            // At the hour no more is kept: no pause again, and the banner says why.
+            behind && channel.archiveDays == 0 && player.playWhenReady && gap >= KEEP_FOR_MS -> limited = true
             catchup != null || behind -> player.playWhenReady = !player.playWhenReady
             canPause() -> {
                 behind = true
                 edge = rawUs(player.bufferedPosition)!! to System.currentTimeMillis()
                 player.playWhenReady = false
+                if (channel.archiveDays == 0) recording.start(streamUrl(login, StreamKind.Live, channel.extId, "ts"))
             }
         }
         bannerAt++
@@ -597,6 +653,7 @@ fun LivePlayerScreen(
                 catchup = if (shown != null) CatchupPlace(position, length, paused) else null,
                 behind = if (behind) gap to paused else null,
                 ranOut = ranOut,
+                limited = limited,
             )
         }
         when (panel) {
@@ -756,6 +813,8 @@ private fun BoxScope.Banner(
     /** Behind live: how far (ms), and whether paused. */
     behind: Pair<Long, Boolean>? = null,
     ranOut: Boolean = false,
+    /** The pause reached its hour and the picture played on. */
+    limited: Boolean = false,
 ) {
     Box(
         Modifier
@@ -779,6 +838,7 @@ private fun BoxScope.Banner(
                 }
                 val (onNow, next) = onAir
                 if (ranOut) Text(stringResource(R.string.live_pause_ran_out), style = MaterialTheme.typography.bodyMedium, color = WtvColors.TextSecondary)
+                if (limited) Text(stringResource(R.string.live_pause_limit), style = MaterialTheme.typography.bodyMedium, color = WtvColors.TextSecondary)
                 if (behind != null) {
                     val (by, isPaused) = behind
                     Text(
@@ -880,6 +940,15 @@ private const val STALLED = "TIMEOUT"
 private const val SEEK_MS = 30_000L
 /** Held for this many key repeats (about a second), a step is 2 minutes. */
 private const val HELD_REPEATS = 10
+
+/** A pause on a channel without an archive lasts this long at most (O2). */
+private const val KEEP_FOR_MS = 3_600_000L
+
+/** Played on from the live stream, the recording takes over this far past its first picture. */
+private const val RECORDING_SWITCH_MS = 2_000L
+
+/** A picture this near live is not asked of the recording: live is the way. */
+private const val RECORDING_LIVE_MS = 15_000L
 
 /** A picture newer than this may not be in the channel's archive yet, and is not asked of it (49 s at most measured). */
 private const val ARCHIVE_LAG_MS = 120_000L

@@ -119,7 +119,8 @@
     <string name="live_paused_behind">Paused · %1$s behind live</string>
     <string name="live_behind">%1$s behind live · Back returns to live</string>
     <string name="live_pause_ran_out">Back to live: the pause was longer than the app keeps</string>
-    <string name="live_guide_hint">▼  Guide    ◀ ▶  Channels    OK  Channel list</string>
+    <string name="live_pause_limit">Playing on: on this channel a pause lasts up to an hour</string>
+    <string name="live_guide_hint">▼  Guide    ◀ ▶  Channels    OK  Channel list    Hold OK  Pause</string>
     <string name="live_guide">Coming up</string>
     <string name="live_guide_failed">The guide could not be loaded</string>
     <string name="live_no_guide">No guide for this channel</string>
