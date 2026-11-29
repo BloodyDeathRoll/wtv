@@ -16,7 +16,8 @@ packages on the WTV-desktop board, tracked by issue #167. Planned on
   and series creator.
 - **A role tag.** A person in the results and in the suggestions carries one
   role: Actor, Director, Writer or Creator. It is the role the person has in
-  the most titles here. Today the tag is always Actor.
+  the most titles here; a tie goes to the first of them in that order. Today
+  the tag is always Actor.
 - **The person page lists every role.** Every title here the person acted in,
   directed, wrote or created, under a heading per role.
 - **The rest of Search stays.** Names are matched as today, and the Movies and
@@ -27,11 +28,11 @@ packages on the WTV-desktop board, tracked by issue #167. Planned on
 | Part | Choice |
 |---|---|
 | Source | The TMDB answer the sync already reads for each title: `credits` for a movie, `aggregate_credits` and `created_by` for a series. A new title costs no extra TMDB call |
-| What is kept | Movies: the directors, and the writers: every job in TMDB's Writing department, the author of the book included. Series: the creators, and the directors and the writers with the most episodes, up to 10 of each |
+| What is kept | Movies: the directors, and the writers: every job in TMDB's Writing department, the author of the book included. Series: the creators, and the directors and the writers with the most episodes, up to 10 of each; a tie goes to the lower TMDB person id, so a later sync keeps the same people |
 | Storage | A new table of crew links (title, person, role) beside `title_cast`. The people go into `people`. The cast table and its readers do not change |
 | Search | `search_people` counts a person's titles from the cast and the crew, each title once, and returns the person's roles |
 | Person page | Reads the cast links and the crew links |
-| Titles already synced | A one-time backfill: one TMDB call per title |
+| Titles already synced | A one-time backfill: one TMDB call per title, through the sync's TMDB client, which waits when TMDB asks it to. Each title is marked when its crew is saved, so a run that stops can be run again and goes on from there |
 | Apps | The TV app in P9-2, the desktop app in D6-1. Both read the same server |
 
 ### Rejected

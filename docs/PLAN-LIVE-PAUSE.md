@@ -18,7 +18,8 @@ numbering of `docs/PLAN.md`.
 - **Behind live works like catch-up.** The banner shows how far behind live the
   picture is, and stays while paused. Left and Right step 30 s, or 2 minutes a
   step while held. Back returns to live. A step forward past the newest picture
-  returns to live too.
+  returns to live too. The newest picture is the last one the provider has
+  sent on the open stream; P7-1 and D4-1 settle how each player reports it.
 - **Channels with an archive** (95 of the provider's 584). The pause can last
   as long as the channel's archive: 3 to 32 days.
 - **Channels without an archive.** In Phase 7 (desktop: Phase 4) the pause is
@@ -35,7 +36,7 @@ numbering of `docs/PLAN.md`.
 | Part | Choice |
 |---|---|
 | Short pause | The player's own pause. The live connection stays open and the player keeps what arrives |
-| Long pause on an archive channel | When the pause outlasts what the player holds, the live connection closes. Play opens the provider's timeshift address, which catch-up already builds (`timeshiftUrl`), from the minute before the paused picture |
+| Long pause on an archive channel | When the pause outlasts what the player holds, the live connection closes. Play opens the provider's timeshift address, which catch-up already builds (`timeshiftUrl`), from the minute before the paused picture. The live connection is always closed before the timeshift stream opens, so one channel never counts as 2 of the provider's streams |
 | The exact picture | Found by the stream's own timestamps (PTS), which live and the archive share. The clock only picks the minute |
 | Following live | One request. The provider keeps sending as its archive grows |
 | The provider's clock | `server_info.time_now` and `timestamp_now` of the account call. No time zone is guessed |
@@ -101,7 +102,7 @@ written:
 | # | Point | Decide by |
 |---|---|---|
 | O1 | The pause key on the TV. The remote's play/pause key is used if the remote has one. The remote's keys are not checked yet: the TV streamer could not be reached on 2026-11-29, and P7-1 checks them. On live, OK opens the channel list today, so a remote without that key needs another way | P7-2 |
-| O2 | The longest pause on a channel without an archive, and what happens at the limit: play on by itself, or return to live | P8-1 for the TV, D5-1 for the desktop |
+| O2 | The longest pause on a channel without an archive, and what happens at the limit: play on by itself, or return to live. The limit comes from the free space and the write speed together (44 MB a minute is 2.6 GB an hour), and a full disk counts as the limit | P8-1 for the TV, D5-1 for the desktop |
 | O3 | Pause on channels without an archive before the long pause is built. If the proof finds that the player holds a paused stream for a few seconds only, these channels may get no pause until Phase 8 (desktop: Phase 5) | P7-2 for the TV, D4-2 for the desktop |
 
 ## 4. Work packages
@@ -124,7 +125,7 @@ app's are D4-1 to D5-3 in `docs/PLAN-DESKTOP.md`.
 | Id | Work package |
 |---|---|
 | P8-1 | Proof on the streamer: Media3 playing a file that is still being written, the free space and the write speed. It decides O2 for the TV |
-| P8-2 | The live stream goes through a file on the device, and the pause lasts up to the O2 limit. The file is deleted on a channel change, on leaving the screen, and at the app's next start |
+| P8-2 | The live stream goes through a file on the device, and the pause lasts up to the O2 limit. The file is deleted on a channel change, on leaving the screen, at the limit, and at the app's next start |
 | P8-3 | Release, as P7-4 |
 
 ## 5. Effect on the other plans
