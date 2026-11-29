@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Db, Row } from './db.ts'
-import { enrich, episodeName, movieCertification, seriesCertification, topCast, type Pending } from './enrich.ts'
+import { enrich, episodeName, movieCertification, movieCrew, seriesCertification, seriesCrew, topCast, type Pending } from './enrich.ts'
 import type { Tmdb, TmdbMovieFull, TmdbSeason, TmdbSeriesFull } from './tmdb.ts'
 
 const translations = (he?: { title?: string; name?: string; overview?: string }) => ({
@@ -221,4 +221,72 @@ test('stops at the time budget', async () => {
   const report = await enrich(fakeTmdb({ 1: movieFull(), 2: movieFull(), 3: movieFull() }, {}).tmdb, db, 'prov1', 0, () => t++)
   assert.equal(report.outOfTime, true)
   assert.equal(report.done, 0)
+})
+
+const crewMember = (id: number, department: string, job: string) => ({ id, name: `p${id}`, profile_path: null, department, job })
+
+test('movie crew: directors by job, writers by department, one link per person and role', () => {
+  const crew = movieCrew([
+    crewMember(1, 'Directing', 'Director'),
+    crewMember(2, 'Directing', 'Script Supervisor'),
+    crewMember(3, 'Writing', 'Screenplay'),
+    crewMember(3, 'Writing', 'Story'),
+    crewMember(4, 'Writing', 'Novel'),
+    crewMember(1, 'Writing', 'Screenplay'),
+    crewMember(5, 'Production', 'Producer'),
+  ])
+  assert.deepEqual(crew.map(c => [c.role, c.id]), [['director', 1], ['writer', 3], ['writer', 4], ['writer', 1]])
+})
+
+test('series crew: creators, then the directors and writers with the most episodes, 10 of each', () => {
+  const directing = (id: number, job: string, episodes: number) =>
+    ({ id, name: `p${id}`, profile_path: null, department: 'Directing', jobs: [{ job, episode_count: episodes }], total_episode_count: episodes })
+  const writing = (id: number, episodes: number) =>
+    ({ id, name: `p${id}`, profile_path: null, department: 'Writing', jobs: [{ job: 'Writer', episode_count: episodes }], total_episode_count: episodes })
+  const crew = seriesCrew({
+    created_by: [{ id: 900, name: 'creator', profile_path: '/c.jpg' }],
+    aggregate_credits: {
+      cast: [],
+      crew: [
+        // 12 directors: ids 100 to 111 with 1 to 12 episodes; 112 ties with 111 and has the higher id.
+        ...Array.from({ length: 12 }, (_, i) => directing(100 + i, 'Director', i + 1)),
+        directing(112, 'Director', 12),
+        // The most episodes in the department, but not as a director.
+        directing(200, 'Script Supervisor', 60),
+        ...Array.from({ length: 11 }, (_, i) => writing(300 + i, i + 1)),
+      ],
+    },
+  })
+  assert.deepEqual(crew.filter(c => c.role === 'creator').map(c => c.id), [900])
+  assert.deepEqual(crew.filter(c => c.role === 'director').map(c => c.id), [111, 112, 110, 109, 108, 107, 106, 105, 104, 103])
+  assert.deepEqual(crew.filter(c => c.role === 'writer').map(c => c.id), [310, 309, 308, 307, 306, 305, 304, 303, 302, 301])
+})
+
+test('a series with no crew in the answer has none', () => {
+  assert.deepEqual(seriesCrew({ aggregate_credits: { cast: [] } }), [])
+})
+
+test('the crew is stored one row a title, its people with the cast; a title TMDB no longer has gets an empty row', async () => {
+  const movie: Pending = { id: 10, kind: 'movie', ext_id: 1, name: 'm', tmdb_id: 550 }
+  const gone: Pending = { id: 11, kind: 'movie', ext_id: 2, name: 'gone', tmdb_id: 111 }
+  const full = movieFull({
+    credits: {
+      cast: [{ id: 819, name: 'Edward Norton', profile_path: '/e.jpg', order: 0, character: 'Narrator' }],
+      crew: [
+        { id: 7467, name: 'David Fincher', profile_path: '/d.jpg', department: 'Directing', job: 'Director' },
+        { id: 7469, name: 'Jim Uhls', profile_path: null, department: 'Writing', job: 'Screenplay' },
+      ],
+    },
+  })
+  const { db, writes, rows } = fakeDb([movie, gone])
+  await enrich(fakeTmdb({ 550: full, 111: null }, {}).tmdb, db, 'prov1', 60_000, () => at)
+  assert.deepEqual(rows('title_crew').sort((a, b) => Number(a.title_id) - Number(b.title_id)), [
+    { title_id: 10, directors: [7467], writers: [7469], creators: [] },
+    { title_id: 11, directors: [], writers: [], creators: [] },
+  ])
+  assert.deepEqual(rows('people').map(p => p.tmdb_id).sort(), [7467, 7469, 819])
+  // The people are stored before the row that names them; the title is still marked last.
+  const order = writes.map(w => `${w.op}:${w.table}`)
+  assert.ok(order.indexOf('upsert:people', 2) < order.indexOf('upsert:title_crew'))
+  assert.equal(order.at(-1), 'upsert:titles')
 })

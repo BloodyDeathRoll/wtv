@@ -35,6 +35,20 @@ export interface TmdbCastMember {
   roles?: { character: string }[]
 }
 
+/** A crew member of a movie (`job`), or of a series over all its episodes (`jobs`). */
+export interface TmdbCrewMember {
+  id: number
+  name: string
+  profile_path: string | null
+  department: string
+  /** Movies. */
+  job?: string
+  /** Series (aggregate credits). */
+  jobs?: { job: string; episode_count: number }[]
+  /** Series: episodes over all the person's jobs in this department. */
+  total_episode_count?: number
+}
+
 interface Common {
   id: number
   overview: string
@@ -51,14 +65,15 @@ export interface TmdbMovieFull extends Common {
   original_title?: string
   release_date?: string
   runtime: number | null
-  credits: { cast: TmdbCastMember[] }
+  credits: { cast: TmdbCastMember[]; crew?: TmdbCrewMember[] }
   release_dates: { results: { iso_3166_1: string; release_dates: { certification: string }[] }[] }
 }
 
 export interface TmdbSeriesFull extends Common {
   name: string
   episode_run_time: number[]
-  aggregate_credits: { cast: TmdbCastMember[] }
+  aggregate_credits: { cast: TmdbCastMember[]; crew?: TmdbCrewMember[] }
+  created_by?: { id: number; name: string; profile_path: string | null }[]
   content_ratings: { results: { iso_3166_1: string; rating: string }[] }
 }
 

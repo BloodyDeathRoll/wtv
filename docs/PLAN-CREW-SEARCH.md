@@ -29,10 +29,10 @@ packages on the WTV-desktop board, tracked by issue #167. Planned on
 |---|---|
 | Source | The TMDB answer the sync already reads for each title: `credits` for a movie, `aggregate_credits` and `created_by` for a series. A new title costs no extra TMDB call |
 | What is kept | Movies: the directors, and the writers: every job in TMDB's Writing department, the author of the book included. Series: the creators, and the directors and the writers with the most episodes, up to 10 of each; a tie goes to the lower TMDB person id, so a later sync keeps the same people |
-| Storage | A new table of crew links (title, person, role) beside `title_cast`. The people go into `people`. The cast table and its readers do not change |
+| Storage | A new table, `title_crew`, beside `title_cast`: one row per title with the TMDB person ids of its directors, its writers and its creators. The sync replaces a title's row whole in one write. The people go into `people`. The cast table and its readers do not change |
 | Search | `search_people` counts a person's titles from the cast and the crew, each title once, and returns the person's roles |
-| Person page | Reads the cast links and the crew links |
-| Titles already synced | A one-time backfill: one TMDB call per title, through the sync's TMDB client, which waits when TMDB asks it to. Each title is marked when its crew is saved, so a run that stops can be run again and goes on from there |
+| Person page | Reads the cast links and the crew rows |
+| Titles already synced | A one-time backfill: the "enriched" mark of the titles already synced is cleared once, and the sync reads each of them again over its next runs and saves the crew with the rest. Its TMDB client waits when TMDB asks it to. A title is marked again when it is saved, so each run goes on from where the last one stopped |
 | Apps | The TV app in P9-2, the desktop app in D6-1. Both read the same server |
 
 ### Rejected
@@ -56,6 +56,8 @@ On 2026-11-29, in the WTV database and against TMDB:
 - The backfill covers the 19,196 available rows with a TMDB id. That is more
   than the 18,582 titles shown, because a title the provider lists more than
   once (its copies, for example HD and 4K) has a row per copy and one card.
+  They are 14,315 movies and 4,881 series with 10,020 seasons: 39,236 TMDB
+  calls, one for a movie, and for a series one and two more per season.
 - The TMDB answer the sync requests carries the crew. A movie's `credits` gave
   188 crew members with a job and a department. A series' `aggregate_credits`
   gave 91, each with jobs and an episode count, and `created_by` gave the
