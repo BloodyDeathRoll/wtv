@@ -578,13 +578,19 @@ void main() {
       expect([find.text(en.livePauseLimit), find.text(en.liveBehind('1:00:08'))], everyElement(findsOneWidget));
       await afterBanner(tester);
       expect(find.text(en.livePauseLimit), findsNothing);
-      // A pause again, while an hour behind, plays on at once: there is no more to keep.
+      // An hour behind, Space does not pause: there is no more to keep. The banner says why.
       await press(tester, LogicalKeyboardKey.space);
       await tester.pump(positionTick);
-      expect(engine.paused, isFalse);
-      // Back is live again; a catch-up programme, on a channel with one, is not kept.
+      expect([engine.paused, find.text(en.livePauseLimit)], [isFalse, findsOneWidget]);
+      // Back is live again, and kept.
       await press(tester, LogicalKeyboardKey.escape);
       expect([engine.opened.length, engine.keeps.last], [2, isTrue]);
+
+      // Where the engine has no folder for the stream, a channel without an archive does not pause.
+      engine.keepsOnDisk = false;
+      engine.now((e) => e.started = true);
+      await press(tester, LogicalKeyboardKey.space);
+      expect([engine.paused, find.textContaining('behind live')], [isFalse, findsNothing]);
     });
 
     testWidgets('a pause on a channel with an archive goes on from the archive: when the part kept ends, on a step out of it '

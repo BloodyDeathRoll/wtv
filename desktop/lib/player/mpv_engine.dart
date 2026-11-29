@@ -95,17 +95,27 @@ class MpvEngine extends VideoEngine {
     ]) {
       await _mpv.setProperty(name, value);
     }
+    // Read after the options above, none of which is it: the library's limit, for every stream but a kept one.
     _defaultBytes = await _mpv.getProperty('demuxer-max-bytes');
     // mpv keeps its cache on disk only in a folder that exists, and it has none of its own here.
-    // Its files are deleted as soon as they are made: nothing stays on disk, not even after a crash.
+    // Its files are deleted as soon as they are made (measured on Linux). Where a crash left one, as it may
+    // on a system that does not delete an open file, it goes now: the folder is the app's own.
     try {
       final dir = _cacheDir();
       if (dir != null) {
-        Directory(dir).createSync(recursive: true);
+        final folder = Directory(dir)..createSync(recursive: true);
+        for (final file in folder.listSync().whereType<File>()) {
+          try {
+            file.deleteSync();
+          } on FileSystemException {
+            // Another copy of the app has it open.
+          }
+        }
         await _mpv.setProperty('demuxer-cache-dir', dir);
+        _keepsOnDisk = true;
       }
     } catch (_) {
-      // No folder: the cache stays in memory, and a pause on a channel without an archive is short.
+      // No folder: the cache stays in memory, and [keepsOnDisk] says so.
     }
     for (final name in const [
       'idle-active',
@@ -160,8 +170,9 @@ class MpvEngine extends VideoEngine {
       await _mpv.setProperty('speed', '1');
       // On disk only for a live channel: a film or a programme read that far ahead would take far more of
       // the provider's stream than is watched.
-      await _mpv.setProperty('cache-on-disk', keep ? 'yes' : 'no');
-      await _mpv.setProperty('demuxer-max-bytes', keep ? '$_keepBytes' : _defaultBytes);
+      final onDisk = keep && _keepsOnDisk;
+      await _mpv.setProperty('cache-on-disk', onDisk ? 'yes' : 'no');
+      await _mpv.setProperty('demuxer-max-bytes', onDisk ? '$_keepBytes' : _defaultBytes);
       final limit = from == null ? null : _defaultBytes;
       double? picture;
       try {
@@ -233,8 +244,14 @@ class MpvEngine extends VideoEngine {
   // The library's limit of what mpv reads ahead.
   var _defaultBytes = '${32 * 1024 * 1024}';
 
+  @override
+  bool get keepsOnDisk => _keepsOnDisk;
+  var _keepsOnDisk = false;
+
   // What mpv may keep of a paused live channel, by its own count: on the channel measured that count grew
-  // by 1.6 MB a minute while 36 MB a minute went to disk, so this holds more than [keepFor].
+  // by 1.6 MB a minute while 36 MB a minute went to disk, so 2.7 hours, more than [keepFor]. On a channel of
+  // a much higher bit rate it may run out first: mpv then stops reading, and the screen returns to live when
+  // what was kept has played (not measured).
   static const _keepBytes = 256 * 1024 * 1024;
 
   // What mpv may hold while it looks for a picture: the stream from its start to the picture, up to 2 minutes

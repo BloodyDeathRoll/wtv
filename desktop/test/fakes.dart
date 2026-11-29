@@ -85,6 +85,8 @@ class FakeEngine extends VideoEngine {
   @override
   Duration? oldest;
   @override
+  bool keepsOnDisk = true;
+  @override
   bool paused = false;
   @override
   bool started = false;

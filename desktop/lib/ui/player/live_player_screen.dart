@@ -345,6 +345,9 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
   void _toggle() {
     if (_engine.paused) {
       _engine.play();
+    } else if (_catchup == null && _channel.archiveDays == 0 && (!_engine.keepsOnDisk || (_behind && _gap >= keepFor))) {
+      // A channel without an archive pauses only on disk, and for [keepFor] at most: that says so.
+      if (_behind) _limited = true;
     } else if (_catchup != null || _engine.started) {
       // A live channel that has not started has no picture to pause on.
       // Live, paused: from here the picture is behind live.

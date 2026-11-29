@@ -35,6 +35,8 @@ abstract class VideoEngine extends ChangeNotifier {
   ///
   /// `keep`, for a live channel: while paused the engine goes on reading the stream and keeps it on disk,
   /// so the pause can last until [keepFor] or the end of what it may keep.
+  ///
+  /// Without [keepsOnDisk], `keep` keeps what fits in memory: about a minute.
   int open(
     String url, {
     int startSecs = 0,
@@ -42,6 +44,9 @@ abstract class VideoEngine extends ChangeNotifier {
     ({Duration at, Duration fromStart})? from,
     bool keep = false,
   });
+
+  /// A paused live stream can be kept on disk: the engine has a folder for it.
+  bool get keepsOnDisk;
 
   /// Closes stream `stream`. Nothing if a later [open] has replaced it.
   void close(int stream);
