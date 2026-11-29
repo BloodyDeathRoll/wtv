@@ -228,7 +228,7 @@ play state from the audio service.
 On 2026-11-29, on the streamer (19 GB free, 2 GB of memory), with Media3
 1.11.1 and throwaway code, channel 3345. One run each.
 
-- **Writing the stream.** A reader of the app's own wrote the live channel to
+- **Writing the stream.** The app's own stream reader wrote the live channel to
   a file in the app's cache folder as it came: 44 to 46 MB a minute, with no
   gap through a pause of 4 minutes.
 - **Playing the file as it grows.** Media3 played the file through a data
@@ -238,18 +238,22 @@ On 2026-11-29, on the streamer (19 GB free, 2 GB of memory), with Media3
 - **The file with its length.** Opened with the length it had then, Media3
   knew the file's duration and could seek: to the paused picture exactly in
   331 ms, steps of 30 s, -30 s and 60 s landed where asked (the extra 2 s are
-  the play between the readings), and at that length it ended. So the file is
-  opened again, with its new length, at the picture it ended on.
+  the play between a step and its reading), and at that length it ended. So the
+  file is opened again, with its new length, at the picture it ended on; that
+  reopening itself was not measured here.
 - **Memory is not the way.** The streamer has 2 GB of memory for everything,
-  and an hour is 2.6 GB.
+  and an hour is about 2.7 GB.
 
 What this settles for the TV (O2): the pause on a channel without an archive
 is kept in a file on the streamer, up to an hour, as on the desktop. The
-pause is offered only while the device has room for the hour.
+pause is offered only while the device has room for the hour (a choice, not a
+measurement; P8-2 sets the room needed).
 
 ### Not measured
 
 - Media3: how long the archive plays on past the length known at the open.
+- P8-1: other channels and bit rates, a pause longer than 4 minutes, and a
+  file of a full hour.
 - The TV app: the live stream ending during a pause, the 3 channels whose
   archive has its own timestamps (the clock places the picture there, to
   within the provider's loose minute), and a pause longer than the archive's
