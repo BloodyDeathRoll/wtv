@@ -457,6 +457,9 @@ void main() {
         e.newest = newest;
       });
       await show(tester, start: 1);
+      // Before the picture there is nothing to pause on.
+      await press(tester, LogicalKeyboardKey.space);
+      expect(engine.paused, isFalse);
       at(minute * 10, minute * 10 + second * 8);
       await afterBanner(tester);
       expect(find.text(en.liveGuideHint), findsNothing);
@@ -484,13 +487,20 @@ void main() {
       await press(tester, LogicalKeyboardKey.arrowRight);
       expect([engine.seeks.last, engine.opened.length], [minute * 10 + second * 4, 1]);
 
-      // A click on the picture pauses and plays.
+      // A click on the picture pauses. So does one on the banner's top, where the picture shows through;
+      // lower on the banner it opens the channel list.
       await tester.tapAt(const Offset(480, 100));
       await tester.pumpAndSettle();
       expect(engine.paused, isTrue);
-      await tester.tapAt(const Offset(480, 100));
+      final strip = tester.getTopLeft(find.ancestor(of: find.text(en.liveCatchupHint), matching: find.byType(GestureDetector)).first);
+      await tester.tapAt(strip + const Offset(300, 20));
       await tester.pumpAndSettle();
-      expect(engine.paused, isFalse);
+      expect([engine.paused, find.text(en.liveChannels)], [isFalse, findsNothing]);
+      await tester.tapAt(strip + const Offset(300, 100));
+      await tester.pumpAndSettle();
+      expect(find.text(en.liveChannels), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect([find.text(en.liveChannels), engine.opened.length], [findsNothing, 1]);
 
       // Back returns to live on a new stream, and stays on the page.
       await press(tester, LogicalKeyboardKey.escape);
@@ -508,6 +518,7 @@ void main() {
 
       // At the live picture the keyboard's pause key pauses too. The provider closed the stream meanwhile:
       // the part kept plays to its end, then live comes back and the banner says why, once.
+      at(minute, minute + second * 8);
       await press(tester, LogicalKeyboardKey.mediaPause);
       expect(engine.paused, isTrue);
       await press(tester, LogicalKeyboardKey.mediaPlay);
@@ -517,6 +528,13 @@ void main() {
       await afterBanner(tester);
       await press(tester, LogicalKeyboardKey.info);
       expect([find.text(en.liveGuideHint), find.text(en.livePauseRanOut)], [findsOneWidget, findsNothing]);
+
+      // Behind live, after a failed read the stream is closed: a step is live again.
+      at(minute, minute + second * 8);
+      await press(tester, LogicalKeyboardKey.space);
+      engine.now((e) => e.failure = 'HTTP 500');
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect([engine.opened.length, engine.seeks.length, find.textContaining(en.liveFailed)], [5, 3, findsNothing]);
     });
 
     testWidgets('Down shows what is on with its description, and what comes after', (tester) async {

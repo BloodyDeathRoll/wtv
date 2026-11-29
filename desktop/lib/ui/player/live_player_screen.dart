@@ -88,7 +88,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
   Programme? _catchup;
   // Live, but behind it: the viewer paused, and the picture comes from the part the engine holds.
   var _behind = false;
-  // How far behind: see [_behindBy].
+  // How far behind: see [_measure].
   var _gap = Duration.zero;
   // Live came back because the part the engine kept ran out: the banner says so until it goes.
   var _ranOut = false;
@@ -119,7 +119,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     // The time bar moves while it shows.
     _ticker = Timer.periodic(positionTick, (_) {
       // Also with the banner down: the next banner shows the same number.
-      if (_behind) _behindBy();
+      _measure();
       if (_banner && _shifted) setState(() {});
     });
     _play();
@@ -210,6 +210,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
       _error = null;
       _showBanner();
     }
+    _measure();
     // The banner stays while paused, and goes soon after playing again.
     if (e.paused != _wasPaused) {
       _wasPaused = e.paused;
@@ -271,23 +272,23 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
   void _toggle() {
     if (_engine.paused) {
       _engine.play();
-    } else {
-      _engine.pause();
+    } else if (_catchup != null || _engine.started) {
+      // A live channel that has not started has no picture to pause on.
       // Live, paused: from here the picture is behind live.
       if (_catchup == null) _behind = true;
+      _engine.pause();
     }
     _showBanner();
   }
 
-  /// How far the picture is behind the newest one the engine holds. The newest arrives in parts of some
-  /// seconds, so while playing the plain difference moves back and forth: its largest value since the last
-  /// pause or step is the one shown.
-  Duration _behindBy() {
+  /// Sets [_gap]: how far the picture is behind the newest one the engine holds. The newest arrives in parts of
+  /// some seconds, so while playing the plain difference moves back and forth: its largest value since the last
+  /// pause or step is the one kept.
+  void _measure() {
     final newest = _engine.newest;
-    if (newest == null) return _gap;
+    if (!_behind || newest == null) return;
     final gap = newest > _engine.position ? newest - _engine.position : Duration.zero;
     if (_engine.paused || gap > _gap) _gap = gap;
-    return _gap;
   }
 
   /// A number typed goes to that channel, from wherever the screen is.
@@ -490,9 +491,10 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
                   place: catchup == null
                       ? null
                       : (position: e.position, length: e.length ?? Duration(seconds: catchup.end - catchup.start), paused: e.paused),
-                  behind: _behind ? (by: _behindBy(), paused: e.paused) : null,
+                  behind: _behind ? (by: _gap, paused: e.paused) : null,
                   ranOut: _ranOut,
                   onTap: () => _open(_Panel.channels),
+                  onPicture: _toggle,
                 ),
               switch (_panel) {
                 _Panel.earlier => _EarlierPanel(
@@ -789,7 +791,7 @@ class _ChannelsPanelState extends State<_ChannelsPanel> {
 typedef _Place = ({Duration position, Duration length, bool paused});
 
 /// The channel strip along the bottom: number, logo, name, the error if the channel failed, and what is on.
-/// A click on it opens the channel list.
+/// A click on it opens the channel list; on its see-through top, the picture's click.
 class _Banner extends StatelessWidget {
   const _Banner(
     this.channel, {
@@ -800,6 +802,7 @@ class _Banner extends StatelessWidget {
     required this.behind,
     required this.ranOut,
     required this.onTap,
+    required this.onPicture,
   });
 
   final Channel channel;
@@ -814,6 +817,7 @@ class _Banner extends StatelessWidget {
   /// Live came back because the part the engine kept ran out.
   final bool ranOut;
   final VoidCallback onTap;
+  final VoidCallback onPicture;
 
   @override
   Widget build(BuildContext context) {
@@ -838,7 +842,7 @@ class _Banner extends StatelessWidget {
               colors: [Colors.transparent, Color(0xCC000000), Color(0xF2000000)],
             ),
           ),
-          padding: const EdgeInsets.fromLTRB(64, 64, 64, 40),
+          padding: const EdgeInsets.fromLTRB(64, _fade, 64, 40),
           child: Row(
             spacing: 20,
             children: [
@@ -923,13 +927,16 @@ class _Banner extends StatelessWidget {
     );
   }
 
-  /// The strip takes clicks over its whole area, the see-through top included.
-  Widget _clickable(String label, Widget child) => MouseRegion(
-    cursor: SystemMouseCursors.click,
-    child: Semantics(
-      button: true,
-      label: label,
-      child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: child),
+  /// The strip's top, where the picture still shows through: a click there is a click on the picture.
+  static const _fade = 64.0;
+
+  Widget _clickable(String label, Widget child) => Semantics(
+    button: true,
+    label: label,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapUp: (tap) => tap.localPosition.dy < _fade ? onPicture() : onTap(),
+      child: child,
     ),
   );
 
