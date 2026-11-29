@@ -13,6 +13,9 @@ The public Play listing, which P6-4 left out, and the general multi-provider
 player (M3U, several accounts) continue in `docs/PLAN-PUBLIC.md`.
 The desktop app (Linux, then Mac and Windows) is planned in
 `docs/PLAN-DESKTOP.md`.
+Pausing live TV (Phases 7 and 8) is planned in `docs/PLAN-LIVE-PAUSE.md`.
+Search by director and writer (Phase 9) is planned in
+`docs/PLAN-CREW-SEARCH.md`.
 
 ## 1. Product
 

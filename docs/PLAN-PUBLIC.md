@@ -101,3 +101,5 @@ Not in either goal:
 - Several playlists active at the same time.
 - Catch-up on M3U channels.
 - Desktop app (`docs/PLAN-DESKTOP.md`).
+- Pausing live TV (`docs/PLAN-LIVE-PAUSE.md`).
+- Search by director and writer (`docs/PLAN-CREW-SEARCH.md`).
