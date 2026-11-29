@@ -165,8 +165,6 @@ On 2026-11-29, with mpv 0.41 and, where a line says so, in the app window.
   open. mpv reports the old stream's pictures until the new one has opened, so
   the old stream is stopped first.
 
-### Not measured
-
 ### Measured with Media3 (P7-1)
 
 On 2026-11-29, on the TV streamer (GO710FR, Android TV 14), with Media3
@@ -200,10 +198,16 @@ run each.
   play or pause key: the D-pad, OK, Back, Home, volume, channel up and down,
   and the numbers. So O1: a pause is OK held.
 
-What this settles for the TV app: a pause holds 50 s in Media3, as a minute
-did in mpv's memory; past that, channels with an archive play on from it as a
-file asked with a range, found by the timestamp as above. A longer hold in
-memory, and a pause on channels without an archive, are Phase 8.
+What this settles for the TV app: a pause holds 50 s in Media3, about as
+long as mpv's memory held (62 s); past that, channels with an archive play on
+from the archive as a file asked with a range, found by the timestamp as
+above. Media3 stops reading at 50 s but leaves the connection open, so a
+paused channel still holds one of the provider's 3 streams. Channels without
+an archive get no pause on the TV until Phase 8 keeps it on the device (O3).
+
+### Not measured
+
+- Media3: how long the archive plays on past the length known at the open.
 
 For mpv, D5-1 measured its disk cache (below). Still not measured: what
 happens when the disk is full, a pause of the full hour, and a timeshift
