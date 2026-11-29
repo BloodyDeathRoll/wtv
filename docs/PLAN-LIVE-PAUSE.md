@@ -205,13 +205,37 @@ above. Media3 stops reading at 50 s but leaves the connection open, so a
 paused channel still holds one of the provider's 3 streams. Channels without
 an archive get no pause on the TV until Phase 8 keeps it on the device (O3).
 
+### Checked in the TV app (P7-2, P7-3)
+
+On 2026-11-29, on the streamer, channel 9 (Keshet 12). The streamer hides
+the screen from screenshots, so the banner was read from a UI dump and the
+play state from the audio service.
+
+- OK held paused live; a short OK on live still opened the channel list; on
+  a channel without an archive OK held opened the list and did not pause.
+- After a pause of 90 s, OK played on from the live stream; Back returned to
+  live.
+- Paused 3:20 behind live, a step back opened the archive 4:07 behind (the
+  step and the time between the two readings), OK played it, and a step
+  forward moved 30 s.
+- A step back 30 s after a pause, when the archive may not hold that picture
+  yet, opened it at the newest picture it surely holds, 2:10 behind live.
+- Paused, the app went to the TV's Home for 40 s and came back on the archive
+  at the same picture, paused. Steps forward reached live.
+
 ### Not measured
 
 - Media3: how long the archive plays on past the length known at the open.
+- The TV app: the live stream ending during a pause, the 3 channels whose
+  archive has its own timestamps (the clock places the picture there, to
+  within the provider's loose minute), and a pause longer than the archive's
+  2-hour window.
 
 For mpv, D5-1 measured its disk cache (below). Still not measured: what
-happens when the disk is full, a pause of the full hour, and a timeshift
-stream followed for longer than the 2 minutes of D4-1.
+happens when the disk is full, and a timeshift stream followed for longer
+than the 2 minutes of D4-1. In the app window, a pause of an hour on a
+channel without an archive played on by itself at the hour, as O2 says; the
+provider had closed the stream after 5.6 minutes (see Known costs).
 
 ### Measured in D5-1
 
