@@ -24,6 +24,13 @@ import 'player_screen.dart' show clock;
 /// Enter opens the channel list, Down what is on with the channel's guide.
 /// Back leaves. Nothing is saved.
 ///
+/// Pause, on every channel: Space and the keyboard's play key pause the live
+/// picture and play it again. The picture is then behind live, and the screen
+/// works as in catch-up (below): the banner shows how far behind, Left and
+/// Right step inside the part the engine holds, Enter pauses, and Back returns
+/// to live. So does a step forward to the newest picture, and the end of the
+/// part the engine kept, which the banner then says.
+///
 /// Catch-up, on channels that keep an archive: Up opens the earlier
 /// programmes; one chosen plays from its start in place of the live picture.
 /// Then Left and Right (and the rewind and fast-forward keys) move
@@ -31,8 +38,9 @@ import 'player_screen.dart' show clock;
 /// plays; the banner shows where in the programme it is, and stays while
 /// paused. Back (or a channel change) returns to live.
 ///
-/// The mouse: moving it shows the banner, a click on the picture does what
-/// Enter does, and the rows of a panel can be clicked.
+/// The mouse: moving it shows the banner, a click on the picture pauses and
+/// plays, a click on the banner opens the channel list, and the rows of a
+/// panel can be clicked.
 class LivePlayerScreen extends StatefulWidget {
   const LivePlayerScreen({
     super.key,
@@ -78,6 +86,12 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
   var _now = _nowSecs();
   // The past programme playing instead of live, if any.
   Programme? _catchup;
+  // Live, but behind it: the viewer paused, and the picture comes from the part the engine holds.
+  var _behind = false;
+  // How far behind: see [_measure].
+  var _gap = Duration.zero;
+  // Live came back because the part the engine kept ran out: the banner says so until it goes.
+  var _ranOut = false;
   _Panel? _panel;
   var _panelList = const <Programme>[];
   var _panelLoading = false;
@@ -94,6 +108,9 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
 
   Channel get _channel => _list[_index];
 
+  /// Not the live picture: a past programme, or live after a pause.
+  bool get _shifted => _catchup != null || _behind;
+
   @override
   void initState() {
     super.initState();
@@ -101,7 +118,9 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     _clock = Timer.periodic(guideTick, (_) => _tick());
     // The time bar moves while it shows.
     _ticker = Timer.periodic(positionTick, (_) {
-      if (_banner && _catchup != null) setState(() {});
+      // Also with the banner down: the next banner shows the same number.
+      _measure();
+      if (_banner && _shifted) setState(() {});
     });
     _play();
     _showBanner();
@@ -155,6 +174,9 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     _error = null;
     _stall?.cancel();
     _wasBuffering = _wasEnded = _wasPaused = false;
+    // A new stream starts at the live picture: the pause is dropped.
+    _behind = _ranOut = false;
+    _gap = Duration.zero;
     _stream = _engine.open(url, startSecs: startSecs);
     _onEngine();
   }
@@ -167,6 +189,10 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
       if (_catchup != null) {
         // A past programme played to its end: back to live.
         return _toLive();
+      }
+      if (_behind) {
+        // The provider closed the stream during the pause, and the part the engine kept played to its end.
+        return _toLive(ranOut: true);
       }
       // A live stream has no end: the provider closed it.
       _error = _ended;
@@ -184,6 +210,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
       _error = null;
       _showBanner();
     }
+    _measure();
     // The banner stays while paused, and goes soon after playing again.
     if (e.paused != _wasPaused) {
       _wasPaused = e.paused;
@@ -197,8 +224,8 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     _bannerTimer?.cancel();
     _banner = true;
     _now = _nowSecs();
-    if (!_channel.isRadio && !(_catchup != null && _engine.paused)) {
-      _bannerTimer = Timer(bannerFor, () => setState(() => _banner = false));
+    if (!_channel.isRadio && !(_shifted && _engine.paused)) {
+      _bannerTimer = Timer(bannerFor, () => setState(() => _banner = _ranOut = false));
     }
     if (read) _readGuide();
     if (mounted) setState(() {});
@@ -235,15 +262,33 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     _showBanner();
   }
 
-  void _toLive() {
+  void _toLive({bool ranOut = false}) {
     _catchup = null;
     _play();
+    _ranOut = ranOut;
     _showBanner();
   }
 
   void _toggle() {
-    _engine.paused ? _engine.play() : _engine.pause();
+    if (_engine.paused) {
+      _engine.play();
+    } else if (_catchup != null || _engine.started) {
+      // A live channel that has not started has no picture to pause on.
+      // Live, paused: from here the picture is behind live.
+      if (_catchup == null) _behind = true;
+      _engine.pause();
+    }
     _showBanner();
+  }
+
+  /// Sets [_gap]: how far the picture is behind the newest one the engine holds. The newest arrives in parts of
+  /// some seconds, so while playing the plain difference moves back and forth: its largest value since the last
+  /// pause or step is the one kept.
+  void _measure() {
+    final newest = _engine.newest;
+    if (!_behind || newest == null) return;
+    final gap = newest > _engine.position ? newest - _engine.position : Duration.zero;
+    if (_engine.paused || gap > _gap) _gap = gap;
   }
 
   /// A number typed goes to that channel, from wherever the screen is.
@@ -264,9 +309,10 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     return true;
   }
 
-  /// Catch-up: back or forward a step, a bigger one once the key has been held [heldAfter]. False when live.
+  /// Catch-up, and live after a pause: back or forward a step, a bigger one once the key has been held
+  /// [heldAfter]. False at the live picture.
   bool _seek(KeyEvent event, {required bool forward}) {
-    if (_catchup == null) return false;
+    if (!_shifted) return false;
     if (event is KeyUpEvent) return true;
     final now = event.timeStamp;
     if (event is KeyDownEvent) {
@@ -277,7 +323,22 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     }
     _lastStepAt = now;
     final e = _engine;
-    final to = nextPosition(e.position, e.length, forward: forward, held: now - _downAt >= heldAfter);
+    final held = now - _downAt >= heldAfter;
+    if (_catchup == null) {
+      // Behind live the engine steps only inside the part it holds, and a step past that part does nothing.
+      // So a step to the newest picture (or after a failed read) is live again, on a new stream.
+      final to = nextPosition(e.position, null, forward: forward, held: held);
+      final newest = e.newest;
+      if (e.failure != null || (forward && (newest == null || to >= newest - catchupEndMargin))) {
+        _toLive();
+        return true;
+      }
+      _gap = Duration.zero;
+      e.seek(to);
+      _showBanner();
+      return true;
+    }
+    final to = nextPosition(e.position, e.length, forward: forward, held: held);
     if (e.failure != null) {
       // After a failed read the stream is closed: a step tries again from the new place.
       _play(startSecs: to.inSeconds);
@@ -293,12 +354,12 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     // With a panel open, its list has the keys.
     if (_panel != null) return KeyEventResult.ignored;
     final down = event is KeyDownEvent;
-    final catchup = _catchup != null;
+    final shifted = _shifted;
     final key = event.logicalKey;
     switch (key) {
       case LogicalKeyboardKey.arrowRight || LogicalKeyboardKey.arrowLeft:
         final forward = key == LogicalKeyboardKey.arrowRight;
-        // Left and Right change channel; in catch-up they move through the programme.
+        // Left and Right change channel; in catch-up and behind live they move through the programme.
         // A held key changes channel once: each change opens a stream at the provider.
         if (!_seek(event, forward: forward) && down) _move(forward ? 1 : -1);
       case LogicalKeyboardKey.channelUp || LogicalKeyboardKey.channelDown:
@@ -307,13 +368,14 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
         if (down) _channel.archiveDays > 0 ? _open(_Panel.earlier) : _showBanner();
       case LogicalKeyboardKey.arrowDown:
         if (down) _open(_Panel.guide);
-      case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter || LogicalKeyboardKey.select || LogicalKeyboardKey.space:
-        if (down) catchup ? _toggle() : _open(_Panel.channels);
-      case LogicalKeyboardKey.info || LogicalKeyboardKey.mediaPlayPause:
-        if (down) catchup ? _toggle() : _showBanner();
+      case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter || LogicalKeyboardKey.select:
+        if (down) shifted ? _toggle() : _open(_Panel.channels);
+      case LogicalKeyboardKey.space || LogicalKeyboardKey.mediaPlayPause:
+        if (down) _toggle();
+      case LogicalKeyboardKey.info:
+        if (down) shifted ? _toggle() : _showBanner();
       // The keyboard's own play and pause keys set the state rather than toggle it.
       case LogicalKeyboardKey.mediaPlay || LogicalKeyboardKey.mediaPause:
-        if (!catchup) return KeyEventResult.ignored;
         if (!down) return KeyEventResult.handled;
         // As on the TV: the banner shows even when the key changes nothing.
         if (_engine.paused == (key == LogicalKeyboardKey.mediaPlay)) {
@@ -373,11 +435,11 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     widget.firstFocus.requestFocus();
   }
 
-  /// Back: off the panel, then from catch-up to live, then out.
+  /// Back: off the panel, then from catch-up or a pause to live, then out.
   void _back() {
     if (_panel != null) {
       _closePanel();
-    } else if (_catchup != null) {
+    } else if (_shifted) {
       _toLive();
     } else {
       // The app frame's Back, above this page.
@@ -408,7 +470,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
             children: [
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: _panel != null ? null : () => catchup != null ? _toggle() : _open(_Panel.channels),
+                onTap: _panel != null ? null : _toggle,
                 child: ColoredBox(color: Colors.black, child: e.view()),
               ),
               if (e.buffering && error == null)
@@ -429,6 +491,10 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
                   place: catchup == null
                       ? null
                       : (position: e.position, length: e.length ?? Duration(seconds: catchup.end - catchup.start), paused: e.paused),
+                  behind: _behind ? (by: _gap, paused: e.paused) : null,
+                  ranOut: _ranOut,
+                  onTap: () => _open(_Panel.channels),
+                  onPicture: _toggle,
                 ),
               switch (_panel) {
                 _Panel.earlier => _EarlierPanel(
@@ -725,8 +791,19 @@ class _ChannelsPanelState extends State<_ChannelsPanel> {
 typedef _Place = ({Duration position, Duration length, bool paused});
 
 /// The channel strip along the bottom: number, logo, name, the error if the channel failed, and what is on.
+/// A click on it opens the channel list; on its see-through top, the picture's click.
 class _Banner extends StatelessWidget {
-  const _Banner(this.channel, {required this.error, required this.onAir, required this.now, required this.place});
+  const _Banner(
+    this.channel, {
+    required this.error,
+    required this.onAir,
+    required this.now,
+    required this.place,
+    required this.behind,
+    required this.ranOut,
+    required this.onTap,
+    required this.onPicture,
+  });
 
   final Channel channel;
   final String? error;
@@ -734,103 +811,134 @@ class _Banner extends StatelessWidget {
   final int now;
   final _Place? place;
 
+  /// Live after a pause: how far behind live the picture is, and whether it is paused. Null at the live picture.
+  final ({Duration by, bool paused})? behind;
+
+  /// Live came back because the part the engine kept ran out.
+  final bool ranOut;
+  final VoidCallback onTap;
+  final VoidCallback onPicture;
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context)!;
     final text = Theme.of(context).textTheme;
     final (onNow, next) = onAir;
     final place = this.place;
+    final behind = this.behind;
     final secondary = WtvColors.textSecondary;
     return Align(
       alignment: Alignment.bottomCenter,
-      child: Container(
-        width: double.infinity,
-        // Dark enough to read over any picture, channels' own graphics included.
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            stops: [0, 0.3, 1],
-            colors: [Colors.transparent, Color(0xCC000000), Color(0xF2000000)],
+      child: _clickable(
+        l.liveChannels,
+        Container(
+          width: double.infinity,
+          // Dark enough to read over any picture, channels' own graphics included.
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: [0, 0.3, 1],
+              colors: [Colors.transparent, Color(0xCC000000), Color(0xF2000000)],
+            ),
           ),
-        ),
-        padding: const EdgeInsets.fromLTRB(64, 64, 64, 40),
-        child: Row(
-          spacing: 20,
-          children: [
-            if (channel.num case final number?) Text('$number', style: text.displaySmall),
-            if (channel.logo case final logo?)
-              Container(
-                width: 120,
-                height: 68,
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: WtvColors.surface, borderRadius: BorderRadius.circular(6)),
-                child: Image.network(logo, fit: BoxFit.contain, excludeFromSemantics: true, errorBuilder: (_, _, _) => const SizedBox.shrink()),
-              ),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ContentText(channel.name, style: text.headlineSmall),
-                  if (error != null) Text('${l.liveFailed} ($error)', style: text.bodyMedium!.copyWith(color: secondary)),
-                  if (place != null)
-                    Text(place.paused ? l.liveCatchupPaused : l.liveCatchup, style: text.labelLarge!.copyWith(color: WtvColors.accent)),
-                  if (onNow != null) ...[
-                    // Times and title apart: in one line, a Hebrew title turns the line right-to-left and swaps the times.
-                    Row(
-                      spacing: 16,
-                      children: [
-                        Text('${_time(onNow.start)}–${_time(onNow.end)}', style: text.titleMedium),
-                        Flexible(child: ContentText(onNow.title, style: text.titleMedium, maxLines: 1)),
-                      ],
-                    ),
+          padding: const EdgeInsets.fromLTRB(64, _fade, 64, 40),
+          child: Row(
+            spacing: 20,
+            children: [
+              if (channel.num case final number?) Text('$number', style: text.displaySmall),
+              if (channel.logo case final logo?)
+                Container(
+                  width: 120,
+                  height: 68,
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(color: WtvColors.surface, borderRadius: BorderRadius.circular(6)),
+                  child: Image.network(logo, fit: BoxFit.contain, excludeFromSemantics: true, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+                ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ContentText(channel.name, style: text.headlineSmall),
+                    if (error != null) Text('${l.liveFailed} ($error)', style: text.bodyMedium!.copyWith(color: secondary)),
+                    if (ranOut) Text(l.livePauseRanOut, style: text.bodyMedium!.copyWith(color: secondary)),
                     if (place != null)
-                      // Left to right in Hebrew too, like a clock.
-                      Directionality(
-                        textDirection: TextDirection.ltr,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 6),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            spacing: 14,
-                            children: [
-                              Text(clock(place.position), style: text.titleSmall),
-                              _bar(440, 4, place.length > Duration.zero ? place.position.inMilliseconds / place.length.inMilliseconds : 0),
-                              Text(clock(place.length), style: text.titleSmall!.copyWith(color: secondary)),
-                            ],
+                      Text(place.paused ? l.liveCatchupPaused : l.liveCatchup, style: text.labelLarge!.copyWith(color: WtvColors.accent))
+                    else if (behind != null)
+                      Text(
+                        behind.paused ? l.livePausedBehind(clock(behind.by)) : l.liveBehind(clock(behind.by)),
+                        style: text.labelLarge!.copyWith(color: WtvColors.accent),
+                      ),
+                    if (onNow != null) ...[
+                      // Times and title apart: in one line, a Hebrew title turns the line right-to-left and swaps the times.
+                      Row(
+                        spacing: 16,
+                        children: [
+                          Text('${_time(onNow.start)}–${_time(onNow.end)}', style: text.titleMedium),
+                          Flexible(child: ContentText(onNow.title, style: text.titleMedium, maxLines: 1)),
+                        ],
+                      ),
+                      if (place != null)
+                        // Left to right in Hebrew too, like a clock.
+                        Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              spacing: 14,
+                              children: [
+                                Text(clock(place.position), style: text.titleSmall),
+                                _bar(440, 4, place.length > Duration.zero ? place.position.inMilliseconds / place.length.inMilliseconds : 0),
+                                Text(clock(place.length), style: text.titleSmall!.copyWith(color: secondary)),
+                              ],
+                            ),
                           ),
+                        )
+                      else
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: _bar(420, 3, (now - onNow.start) / (onNow.end - onNow.start)),
                         ),
-                      )
-                    else
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: _bar(420, 3, (now - onNow.start) / (onNow.end - onNow.start)),
+                    ],
+                    Text(
+                      place != null || behind != null
+                          ? l.liveCatchupHint
+                          : channel.archiveDays > 0
+                          ? l.liveEarlierHint
+                          : l.liveGuideHint,
+                      style: text.bodySmall!.copyWith(color: WtvColors.textMuted),
+                    ),
+                    if (next != null)
+                      Text(
+                        l.liveNext(_time(next.start), next.title),
+                        style: text.bodyMedium!.copyWith(color: secondary),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                   ],
-                  Text(
-                    place != null
-                        ? l.liveCatchupHint
-                        : channel.archiveDays > 0
-                        ? l.liveEarlierHint
-                        : l.liveGuideHint,
-                    style: text.bodySmall!.copyWith(color: WtvColors.textMuted),
-                  ),
-                  if (next != null)
-                    Text(
-                      l.liveNext(_time(next.start), next.title),
-                      style: text.bodyMedium!.copyWith(color: secondary),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
+
+  /// The strip's top, where the picture still shows through: a click there is a click on the picture.
+  static const _fade = 64.0;
+
+  Widget _clickable(String label, Widget child) => Semantics(
+    button: true,
+    label: label,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapUp: (tap) => tap.localPosition.dy < _fade ? onPicture() : onTap(),
+      child: child,
+    ),
+  );
 
   Widget _bar(double width, double height, double done) => SizedBox(
     width: width,

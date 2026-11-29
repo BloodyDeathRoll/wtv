@@ -435,8 +435,8 @@ void main() {
       await press(tester, LogicalKeyboardKey.enter, times: 2);
       expect([engine.opened.length, find.text(en.liveChannels)], [2, findsNothing]);
 
-      // A click on the picture opens the list too; in it Left and Right change nothing.
-      await tester.tapAt(const Offset(480, 100));
+      // A click on the banner opens the list too; in it Left and Right change nothing.
+      await tester.tapAt(tester.getBottomLeft(find.byType(LivePlayerScreen)) + const Offset(200, -20));
       await tester.pumpAndSettle();
       expect(find.text(en.liveChannels), findsOneWidget);
       await press(tester, LogicalKeyboardKey.arrowRight);
@@ -445,6 +445,96 @@ void main() {
       expect([find.text(en.liveChannels), backs], [findsNothing, 0]);
       await press(tester, LogicalKeyboardKey.escape);
       expect(backs, 1);
+    });
+
+    testWidgets('pause: Space pauses live and the banner stays, with how far behind; steps stay in the part kept; '
+        'Back, a step to the newest picture and the end of that part return to live', (tester) async {
+      const minute = Duration(minutes: 1);
+      const second = Duration(seconds: 1);
+      void at(Duration position, Duration newest) => engine.now((e) {
+        e.started = true;
+        e.position = position;
+        e.newest = newest;
+      });
+      await show(tester, start: 1);
+      // Before the picture there is nothing to pause on.
+      await press(tester, LogicalKeyboardKey.space);
+      expect(engine.paused, isFalse);
+      at(minute * 10, minute * 10 + second * 8);
+      await afterBanner(tester);
+      expect(find.text(en.liveGuideHint), findsNothing);
+
+      // Space pauses the live picture; it does not open the channel list.
+      await press(tester, LogicalKeyboardKey.space);
+      expect([engine.paused, engine.opened.length, find.text(en.liveChannels)], [isTrue, 1, findsNothing]);
+      // Five minutes on, the stream has grown by them. The banner stays while paused.
+      engine.newest = minute * 15 + second * 8;
+      await afterBanner(tester);
+      expect([find.text(en.livePausedBehind('5:08')), find.text(en.liveCatchupHint)], everyElement(findsOneWidget));
+
+      // Enter plays, as in catch-up. The newest picture comes in parts: the number does not move back and forth.
+      await press(tester, LogicalKeyboardKey.enter);
+      expect([engine.paused, find.text(en.liveBehind('5:08'))], [isFalse, findsOneWidget]);
+      engine.position = minute * 10 + second * 4;
+      await tester.pump(positionTick);
+      expect(find.text(en.liveBehind('5:08')), findsOneWidget);
+      await afterBanner(tester);
+      expect(find.textContaining('behind live'), findsNothing);
+
+      // Left and Right step inside the part kept, not through the channels.
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect([engine.seeks.last, find.text(en.liveBehind('5:34'))], [minute * 10 - second * 26, findsOneWidget]);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect([engine.seeks.last, engine.opened.length], [minute * 10 + second * 4, 1]);
+
+      // A click on the picture pauses. So does one on the banner's top, where the picture shows through;
+      // lower on the banner it opens the channel list.
+      await tester.tapAt(const Offset(480, 100));
+      await tester.pumpAndSettle();
+      expect(engine.paused, isTrue);
+      final strip = tester.getTopLeft(find.ancestor(of: find.text(en.liveCatchupHint), matching: find.byType(GestureDetector)).first);
+      await tester.tapAt(strip + const Offset(300, 20));
+      await tester.pumpAndSettle();
+      expect([engine.paused, find.text(en.liveChannels)], [isFalse, findsNothing]);
+      await tester.tapAt(strip + const Offset(300, 100));
+      await tester.pumpAndSettle();
+      expect(find.text(en.liveChannels), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect([find.text(en.liveChannels), engine.opened.length], [findsNothing, 1]);
+
+      // Back returns to live on a new stream, and stays on the page.
+      await press(tester, LogicalKeyboardKey.escape);
+      expect([engine.opened.length, engine.opened.last, backs], [2, (_live(1002), 0), 0]);
+      expect([find.textContaining('behind live'), find.text(en.liveGuideHint)], [findsNothing, findsOneWidget]);
+
+      // A step forward that reaches the newest picture is live again; one short of it is a step.
+      at(minute, minute + second * 8);
+      await press(tester, LogicalKeyboardKey.mediaPlayPause);
+      engine.newest = minute + second * 45;
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect([engine.seeks.last, engine.opened.length], [second * 90, 2]);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect([engine.opened.length, engine.paused], [3, isFalse]);
+
+      // At the live picture the keyboard's pause key pauses too. The provider closed the stream meanwhile:
+      // the part kept plays to its end, then live comes back and the banner says why, once.
+      at(minute, minute + second * 8);
+      await press(tester, LogicalKeyboardKey.mediaPause);
+      expect(engine.paused, isTrue);
+      await press(tester, LogicalKeyboardKey.mediaPlay);
+      engine.now((e) => e.ended = true);
+      await tester.pumpAndSettle();
+      expect([engine.opened.length, find.text(en.livePauseRanOut), find.textContaining(en.liveFailed)], [4, findsOneWidget, findsNothing]);
+      await afterBanner(tester);
+      await press(tester, LogicalKeyboardKey.info);
+      expect([find.text(en.liveGuideHint), find.text(en.livePauseRanOut)], [findsOneWidget, findsNothing]);
+
+      // Behind live, after a failed read the stream is closed: a step is live again.
+      at(minute, minute + second * 8);
+      await press(tester, LogicalKeyboardKey.space);
+      engine.now((e) => e.failure = 'HTTP 500');
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect([engine.opened.length, engine.seeks.length, find.textContaining(en.liveFailed)], [5, 3, findsNothing]);
     });
 
     testWidgets('Down shows what is on with its description, and what comes after', (tester) async {

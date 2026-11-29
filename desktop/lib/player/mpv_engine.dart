@@ -33,6 +33,7 @@ class MpvEngine extends VideoEngine {
       _gotLength = _opened;
       notifyListeners();
     });
+    _player.stream.buffer.listen((_) => _gotNewest = _opened);
     _player.stream.tracks.listen(_onTracks);
     _player.stream.log.listen((log) {
       _messages.add(log.text);
@@ -59,6 +60,7 @@ class MpvEngine extends VideoEngine {
   var _start = Duration.zero;
   var _gotPosition = false;
   var _gotLength = false;
+  var _gotNewest = false;
   // Where a seek is going, until mpv reports a position after it: the time line does not jump back meanwhile.
   Duration? _seeking;
   var _sought = false;
@@ -109,7 +111,7 @@ class MpvEngine extends VideoEngine {
     _opened = false;
     _url = url;
     _start = Duration(seconds: startSecs);
-    _gotPosition = _gotLength = false;
+    _gotPosition = _gotLength = _gotNewest = false;
     _seeking = null;
     _paused = _started = _ended = false;
     _waiting = true;
@@ -197,6 +199,10 @@ class MpvEngine extends VideoEngine {
 
   @override
   Duration? get length => _gotLength && _player.state.duration > Duration.zero ? _player.state.duration : null;
+
+  // mpv's `demuxer-cache-time`, which the library calls the buffer.
+  @override
+  Duration? get newest => _gotNewest ? _player.state.buffer : null;
 
   @override
   bool get paused => _paused;

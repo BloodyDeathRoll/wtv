@@ -75,6 +75,8 @@ class FakeEngine extends VideoEngine {
   @override
   Duration? length;
   @override
+  Duration? newest;
+  @override
   bool paused = false;
   @override
   bool started = false;
@@ -112,7 +114,7 @@ class FakeEngine extends VideoEngine {
   int open(String url, {int startSecs = 0}) {
     opened.add((url, startSecs));
     position = Duration(seconds: startSecs);
-    length = null;
+    length = newest = null;
     paused = started = buffering = ended = false;
     failure = null;
     audioTracks = subtitleTracks = const [];
