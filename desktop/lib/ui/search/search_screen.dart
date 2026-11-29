@@ -14,6 +14,7 @@ import '../components/fields.dart';
 import '../components/pressable.dart';
 import '../components/rows.dart';
 import '../components/title_menu.dart';
+import '../person/person_screen.dart';
 import '../theme.dart';
 
 /// Wait this long after the last key before searching.
@@ -65,8 +66,8 @@ class _Failed extends _Results {
 }
 
 /// Text search, in English or Hebrew. As the user types, suggestions appear
-/// under the field (actors and titles, or channels), then the results:
-/// actors, then title posters, or channel cards on Live TV. Enter in the
+/// under the field (people and titles, or channels), then the results:
+/// people with their role, then title posters, or channel cards on Live TV. Enter in the
 /// field moves on to the results; Down goes to what is below it.
 class SearchScreen extends StatefulWidget {
   const SearchScreen({
@@ -210,7 +211,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final suggestions = r is! _Found || _query.trim().isEmpty
         ? const <_Suggestion>[]
         : [
-            for (final p in r.people.take(2)) _Suggestion(p.name, l.searchActor, () => widget.onPerson(p)),
+            for (final p in r.people.take(2)) _Suggestion(p.name, roleLabel(l, p.role), () => widget.onPerson(p)),
             for (final t in r.titles) _Suggestion(t.displayName(hebrew: hebrew), t.year?.toString(), () => widget.onOpen(t)),
             for (final (i, c) in r.channels.indexed) _Suggestion(c.name, null, () => widget.onWatch(r.channels, i)),
           ].take(_suggestionCount).toList();
@@ -337,8 +338,8 @@ class _SearchScreenState extends State<SearchScreen> {
     children: [
       if (r.people.isNotEmpty)
         SizedBox(
-          // A 96 wide portrait's height, and the padding.
-          height: 128 + 6 + 12,
+          // A 96 wide portrait's height, the role under it, and the padding.
+          height: 128 + 6 + 16 + 6 + 12,
           child: SideArrows(
             builder: (controller) => ListView.separated(
               controller: controller,
@@ -348,13 +349,22 @@ class _SearchScreenState extends State<SearchScreen> {
               separatorBuilder: (_, _) => const SizedBox(width: 14),
               itemBuilder: (context, i) {
                 final p = r.people[i];
-                return ImageCard.person(
+                return Column(
                   key: ValueKey(p.personId),
-                  imageUrl: p.photo,
-                  title: p.name,
-                  label: p.name,
-                  onPressed: () => widget.onPerson(p),
-                  focusNode: i == 0 ? _firstResult : null,
+                  spacing: 6,
+                  children: [
+                    ImageCard.person(
+                      imageUrl: p.photo,
+                      title: p.name,
+                      label: p.name,
+                      onPressed: () => widget.onPerson(p),
+                      focusNode: i == 0 ? _firstResult : null,
+                    ),
+                    Text(
+                      roleLabel(AppLocalizations.of(context)!, p.role),
+                      style: Theme.of(context).textTheme.labelMedium!.copyWith(color: WtvColors.textSecondary),
+                    ),
+                  ],
                 );
               },
             ),

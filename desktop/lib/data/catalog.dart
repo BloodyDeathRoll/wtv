@@ -144,14 +144,18 @@ enum Sort {
   };
 }
 
-/// A cast member as the title page shows them.
+/// A person's part in a title, in the order the server breaks a tie between them.
+enum Role { actor, director, writer, creator }
+
+/// A cast member as the title page shows them, or a person Search found: `role` is what they mostly do here.
 class CastMember {
-  const CastMember(this.personId, this.name, this.character, this.profile);
+  const CastMember(this.personId, this.name, this.character, this.profile, [this.role = Role.actor]);
 
   final int personId;
   final String name;
   final String? character;
   final String? profile;
+  final Role role;
 
   String? get photo => tmdbImage(profile, TmdbSize.profile);
 }
@@ -349,20 +353,27 @@ class Catalog {
   }
 
   /// The provider's titles a person is billed in (top 15 billing, from TMDB),
-  /// as cards, newest first. Read from the cast side: the person's index makes
-  /// it fast, where filtering titles by cast is not.
-  Future<List<Title>> personTitles(int personId) async {
+  /// directed, wrote or created, as cards under each role (see
+  /// [personSections]). The cast is read from the cast side: the person's
+  /// index makes it fast, where filtering titles by cast is not.
+  Future<List<(Role, List<Title>)>> personTitles(int personId) async {
+    final [cast, crew] = await Future.wait([
+      _rows('title_cast?select=titles($_titleColumns,is_primary,available)&person_id=eq.$personId'),
+      _rows(crewPath(personId)),
+    ]);
     final rows = [
-      for (final o in await _rows('title_cast?select=titles($_titleColumns,is_primary,available)&person_id=eq.$personId'))
-        ?o.optObject('titles'),
+      for (final o in cast)
+        if (o.optObject('titles') case final t?) (t, const {Role.actor}),
+      for (final o in crew)
+        if (o.optObject('titles') case final t?) (t, crewRoles(o, personId)),
     ];
-    // Cast is stored for every copy, so the card is normally among the rows.
+    // Cast and crew are stored for every copy, so the card is normally among the rows.
     // A copy whose card is not (its enrichment still pending) is resolved to it.
-    final missing = cardsMissingFor(rows);
+    final missing = cardsMissingFor([for (final (t, _) in rows) t]);
     final cards = missing.isEmpty
         ? const <JsonObject>[]
         : await _rows('titles?select=$_titleColumns,is_primary,available&id=in.(${missing.join(',')})');
-    return personCards([...rows, ...cards]);
+    return personSections(rows, cards);
   }
 
   /// Cards whose name contains `query`, in English, Hebrew or the provider's
@@ -377,13 +388,14 @@ class Catalog {
     return mergeSearch(startsWith, contains);
   }
 
-  /// Actors whose name contains `query` and who are in an available title (of `kind`): the best known first.
+  /// Actors, directors, writers and creators whose name contains `query` and
+  /// who have an available title (of `kind`): the best known first.
   Future<List<CastMember>> searchPeople(String query, {Kind? kind}) async {
     final q = query.trim();
     if (q.length < 2) return [];
     return [
       for (final o in await _rows(peopleSearchPath(q, kind)))
-        CastMember(o.getInt('tmdb_id'), o.getString('name'), null, o.text('profile')),
+        CastMember(o.getInt('tmdb_id'), o.getString('name'), null, o.text('profile'), roleOf(o.text('role'))),
     ];
   }
 
@@ -644,6 +656,40 @@ List<Title> personCards(List<JsonObject> rows) {
   return cards..sort((a, b) => year(a) != year(b) ? year(b).compareTo(year(a)) : a.id.compareTo(b.id));
 }
 
+/// The server's name of a role; an app older than a new role shows it as an actor.
+Role roleOf(String? db) => Role.values.firstWhere((role) => role.name == db?.toLowerCase(), orElse: () => Role.actor);
+
+/// The crew rows a person is in, each with its title: `cs` is PostgREST's "contains".
+String crewPath(int personId) {
+  final or = '(directors.cs.{$personId},writers.cs.{$personId},creators.cs.{$personId})';
+  return 'title_crew?select=directors,writers,creators,titles($_titleColumns,is_primary,available)&or=${_urlEncode(or)}';
+}
+
+/// The roles a person has in a crew row.
+Set<Role> crewRoles(JsonObject row, int personId) => {
+  for (final (list, role) in const [('directors', Role.director), ('writers', Role.writer), ('creators', Role.creator)])
+    if (row.optArray(list)?.ints().contains(personId) ?? false) role,
+};
+
+/// A person's cards under each role they have in them, the role with the most
+/// cards first (the role Search tags them with). `rows` are their title rows
+/// with the roles in each, and `cards` the cards of copies fetched apart: a
+/// copy's roles count for its card. Cards as [personCards] orders them.
+List<(Role, List<Title>)> personSections(List<(JsonObject, Set<Role>)> rows, List<JsonObject> cards) {
+  final roles = <int, Set<Role>>{};
+  for (final (t, r) in rows) {
+    if (!t.optBoolean('is_primary') && t.isNull('group_id')) continue;
+    roles.putIfAbsent(t.getInt(t.optBoolean('is_primary') ? 'id' : 'group_id'), () => {}).addAll(r);
+  }
+  final all = personCards([for (final (t, _) in rows) t, ...cards]);
+  final sections = [
+    for (final role in Role.values)
+      if (all.where((t) => roles[t.id]?.contains(role) ?? false).toList() case final titles when titles.isNotEmpty) (role, titles),
+  ];
+  // Roles with as many cards keep the order of [Role].
+  return sections..sort((a, b) => a.$2.length != b.$2.length ? b.$2.length.compareTo(a.$2.length) : a.$1.index.compareTo(b.$1.index));
+}
+
 /// Cards whose names start with (`prefix`) or contain `query`, over the three
 /// names. The value is quoted for PostgREST's `or=(…)` syntax (commas,
 /// parentheses and quotes are text) and URL-encoded. `*` is PostgREST's ilike
@@ -661,7 +707,7 @@ String searchPath(String query, {required bool hebrew, required bool prefix, Kin
 
 const searchLimit = 60;
 
-/// The actors search, the query URL-encoded.
+/// The people search, the query URL-encoded.
 String peopleSearchPath(String query, Kind? kind) => 'rpc/search_people?p_query=${_urlEncode(query)}${_pKind(kind)}';
 
 /// Rows read for Continue watching: a series has a row per episode watched.
