@@ -118,8 +118,12 @@ export function movieCrew(crew: TmdbCrewMember[]): CrewLink[] {
  */
 export function seriesCrew(s: Pick<TmdbSeriesFull, 'created_by' | 'aggregate_credits'>): CrewLink[] {
   const crew = s.aggregate_credits.crew ?? []
-  const most = (people: { person: Person; episodes: number }[]) =>
-    [...people].sort((a, b) => b.episodes - a.episodes || a.person.id - b.person.id).slice(0, SERIES_CREW).map(p => p.person)
+  // A person listed twice counts once, with the episodes added up.
+  const most = (people: { person: Person; episodes: number }[]) => {
+    const byId = new Map<number, { person: Person; episodes: number }>()
+    for (const p of people) byId.set(p.person.id, { person: p.person, episodes: (byId.get(p.person.id)?.episodes ?? 0) + p.episodes })
+    return [...byId.values()].sort((a, b) => b.episodes - a.episodes || a.person.id - b.person.id).slice(0, SERIES_CREW).map(p => p.person)
+  }
   // "Director" is one job of the Directing department; the others (script supervisor, assistants) are not directors.
   const directors = crew
     .map(c => ({ person: c, episodes: (c.jobs ?? []).filter(j => j.job === 'Director').reduce((sum, j) => sum + j.episode_count, 0) }))

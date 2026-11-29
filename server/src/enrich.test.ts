@@ -287,6 +287,19 @@ test('the crew is stored one row a title, its people with the cast; a title TMDB
   assert.deepEqual(rows('people').map(p => p.tmdb_id).sort(), [7467, 7469, 819])
   // The people are stored before the row that names them; the title is still marked last.
   const order = writes.map(w => `${w.op}:${w.table}`)
-  assert.ok(order.indexOf('upsert:people', 2) < order.indexOf('upsert:title_crew'))
+  assert.ok(order.lastIndexOf('upsert:people') < order.indexOf('upsert:title_crew'))
   assert.equal(order.at(-1), 'upsert:titles')
+})
+
+test('series crew: a person listed twice counts once, with the episodes added up', () => {
+  const writing = (id: number, episodes: number) =>
+    ({ id, name: `p${id}`, profile_path: null, department: 'Writing', jobs: [{ job: 'Writer', episode_count: episodes }], total_episode_count: episodes })
+  const crew = seriesCrew({
+    aggregate_credits: {
+      cast: [],
+      // 12 writers with 10 episodes each, and one more listed twice with 6 and 5.
+      crew: [...Array.from({ length: 12 }, (_, i) => writing(300 + i, 10)), writing(400, 6), writing(400, 5)],
+    },
+  })
+  assert.deepEqual(crew.map(c => c.id), [400, 300, 301, 302, 303, 304, 305, 306, 307, 308])
 })

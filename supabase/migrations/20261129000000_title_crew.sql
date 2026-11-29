@@ -9,10 +9,9 @@ create table public.title_crew (
   creators  integer[] not null default '{}'
 );
 
--- A person's titles: `directors @> array[id]`, and the same for the others.
-create index title_crew_directors_idx on public.title_crew using gin (directors);
-create index title_crew_writers_idx on public.title_crew using gin (writers);
-create index title_crew_creators_idx on public.title_crew using gin (creators);
+-- No index on the arrays. A person's titles (`directors @> array[id]`, and the
+-- same for the others) are found by reading the table whole: with 19,000 rows
+-- it is 4 MB and takes 3 ms, and the planner did not use GIN indexes on it.
 
 -- Read by every signed-in user, written by the job only: as `title_cast`.
 alter table public.title_crew enable row level security;
@@ -40,32 +39,42 @@ as $$
     order by starts desc
     limit 500
   ),
-  hits as (
-    select m.*, shown.titles, shown.role
-    from matches m
+  -- The matched people's crew links, in one pass over the table: a lookup per
+  -- person reads it whole each time (see above), and 500 of those took 2 s.
+  crew as (
+    select x.person_id, x.role, c.title_id
+    from title_crew c
     cross join lateral (
-      select count(distinct l.title_id) as titles,
-        (array_agg(l.role order by l.role_titles desc, array_position(array['actor', 'director', 'writer', 'creator'], l.role)))[1] as role
-      from (
-        select x.title_id, x.role, count(*) over (partition by x.role) as role_titles
-        from (
-          select tc.title_id, 'actor' as role from title_cast tc where tc.person_id = m.tmdb_id
-          union all
-          select c.title_id, 'director' from title_crew c where c.directors @> array[m.tmdb_id]
-          union all
-          select c.title_id, 'writer' from title_crew c where c.writers @> array[m.tmdb_id]
-          union all
-          select c.title_id, 'creator' from title_crew c where c.creators @> array[m.tmdb_id]
-        ) x
-        join titles t on t.id = x.title_id
-        where t.available and t.is_primary and (p_kind is null or t.kind = p_kind)
-      ) l
-    ) shown
+      select unnest(c.directors) as person_id, 'director' as role
+      union all
+      select unnest(c.writers), 'writer'
+      union all
+      select unnest(c.creators), 'creator'
+    ) x
+    where x.person_id in (select m.tmdb_id from matches m)
+  ),
+  shown as (
+    select l.person_id, l.role, l.title_id
+    from (
+      select tc.person_id, 'actor' as role, tc.title_id from matches m join title_cast tc on tc.person_id = m.tmdb_id
+      union all
+      select person_id, role, title_id from crew
+    ) l
+    join titles t on t.id = l.title_id
+    where t.available and t.is_primary and (p_kind is null or t.kind = p_kind)
+  ),
+  totals as (select person_id, count(distinct title_id) as titles from shown group by person_id),
+  roles as (
+    select distinct on (person_id) person_id, role
+    from (select person_id, role, count(*) as titles from shown group by person_id, role) r
+    order by person_id, titles desc, array_position(array['actor', 'director', 'writer', 'creator'], role)
   )
-  select tmdb_id, name, profile, role from hits
-  where titles > 0
+  select m.tmdb_id, m.name, m.profile, r.role
+  from matches m
+  join totals t on t.person_id = m.tmdb_id
+  join roles r on r.person_id = m.tmdb_id
   -- Names starting with the query, then the people with the most titles here.
-  order by starts desc, titles desc, name
+  order by m.starts desc, t.titles desc, m.name
   limit least(greatest(p_limit, 0), 50)
 $$;
 
