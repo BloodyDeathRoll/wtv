@@ -85,6 +85,19 @@ void main() {
     expect(timeshiftUrl(login, 42, p('yesterday')), isNull);
   });
 
+  test("a live channel's archive: the provider's clock from the guide, and the address of a window by it", () {
+    const login = ProviderLogin('http://tv.example:80/', 'u ser', 'p/w');
+    final start = DateTime.utc(2026, 11, 18, 5, 10).millisecondsSinceEpoch ~/ 1000;
+    Programme p(String? providerStart) => Programme('x', null, start, start + 1800, providerStart: providerStart);
+    // The provider wrote 07:10 for 05:10 UTC: its clock is two hours ahead. A programme without the text says nothing.
+    expect(providerClockOffset([p(null), p('yesterday'), p('2026-11-18 07:10:00')]), 7200);
+    expect(providerClockOffset([p(null)]), isNull);
+    expect(providerClockOffset(const []), isNull);
+    // From the minute, in the provider's time; also over midnight there.
+    expect(liveShiftUrl(login, 42, start + 17 * 60 + 59, 7200), 'http://tv.example:80/timeshift/u%20ser/p%2Fw/120/2026-11-18:07-27/42.ts');
+    expect(liveShiftUrl(login, 42, start + 17 * 3600, 7200), 'http://tv.example:80/timeshift/u%20ser/p%2Fw/120/2026-11-19:00-10/42.ts');
+  });
+
   test('playable - archived, over, with a usable start, one per start, newest first', () {
     Programme p(int start, {bool archived = true, String? text = '2026-11-18 07:10:00'}) =>
         Programme('p$start', null, start, start + 100, archived: archived, providerStart: text);

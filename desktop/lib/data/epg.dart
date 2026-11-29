@@ -43,6 +43,17 @@ List<Programme> playable(List<Programme> programmes, int now) {
     ..sort((a, b) => b.start.compareTo(a.start));
 }
 
+/// How far the provider's clock is ahead of UTC, in seconds: a programme's start as the provider wrote it,
+/// read as UTC, less its true start. Null when no programme of `guide` has both. So no time zone is guessed.
+int? providerClockOffset(Iterable<Programme> guide) {
+  for (final p in guide) {
+    final text = RegExp(r'^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})').firstMatch(p.providerStart ?? '');
+    final asUtc = text == null ? null : DateTime.tryParse('${text[1]}T${text[2]}Z');
+    if (asUtc != null) return asUtc.millisecondsSinceEpoch ~/ 1000 - p.start;
+  }
+  return null;
+}
+
 /// "2026-11-18 07:40:00" as day, hour and minute; null when it is not that shape.
 (String, String, String)? providerStartParts(String? text) {
   final match = text == null ? null : RegExp(r'^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})').firstMatch(text);

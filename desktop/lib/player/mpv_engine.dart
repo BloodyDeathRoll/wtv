@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
@@ -28,6 +29,7 @@ class MpvEngine extends VideoEngine {
     _player.stream.position.listen((_) {
       _gotPosition = _opened;
       if (_sought) _seeking = null;
+      _readHeld();
     });
     _player.stream.duration.listen((_) {
       _gotLength = _opened;
@@ -58,6 +60,8 @@ class MpvEngine extends VideoEngine {
   var _opened = false;
   String? _url;
   var _start = Duration.zero;
+  // What is added to mpv's timestamps of this stream to put them on the time line asked for: see [_find].
+  var _base = Duration.zero;
   var _gotPosition = false;
   var _gotLength = false;
   var _gotNewest = false;
@@ -105,14 +109,18 @@ class MpvEngine extends VideoEngine {
   void _queue(Future<void> Function() command) => _work = _work.then((_) => command()).catchError((Object _) {});
 
   @override
-  int open(String url, {int startSecs = 0}) {
+  int open(String url, {int startSecs = 0, bool stamped = false, ({Duration at, Duration fromStart})? from}) {
     final stream = ++_stream;
     _wanted = true;
     _opened = false;
     _url = url;
-    _start = Duration(seconds: startSecs);
+    _start = from?.at ?? Duration(seconds: startSecs);
+    _base = Duration.zero;
+    _oldest = null;
     _gotPosition = _gotLength = _gotNewest = false;
-    _seeking = null;
+    // Until the engine is on the picture asked for, that picture is the position.
+    _seeking = from?.at;
+    _sought = false;
     _paused = _started = _ended = false;
     _waiting = true;
     _failure = null;
@@ -125,17 +133,83 @@ class MpvEngine extends VideoEngine {
       // Replaced before its turn came: its stream is never opened.
       if (stream != _stream) return;
       await _mpv.setProperty('start', startSecs > 0 ? '$startSecs' : 'none');
-      await _mpv.setProperty('pause', 'no');
+      await _mpv.setProperty('rebase-start-time', stamped ? 'no' : 'yes');
+      // Not as a file of known length: read that way, the archive of a programme on air ends where it ended at the open.
+      await _mpv.setProperty('stream-lavf-o', from == null ? '' : 'seekable=0');
+      // Paused while it reads up to the picture asked for: nothing before that picture is shown.
+      await _mpv.setProperty('pause', from == null ? 'no' : 'yes');
       await _mpv.setProperty('speed', '1');
-      await _mpv.command(['loadfile', url, 'replace']);
-      if (stream != _stream) return;
-      // The command has run, and with it every message mpv sent before it: what comes now is this stream's.
-      _opened = true;
+      final limit = from == null ? null : await _mpv.getProperty('demuxer-max-bytes');
+      double? picture;
+      try {
+        if (limit != null) {
+          await _mpv.setProperty('demuxer-max-bytes', '$_findBytes');
+          // The stream before may have the same address, and mpv reports it until the new one has opened:
+          // [_find] would read its pictures. So it is closed first, and the new one opens on an idle mpv.
+          await _mpv.command(['stop']);
+          for (var i = 0; i < 40 && await _mpv.getProperty('idle-active') != 'yes'; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          }
+          if (stream != _stream) return;
+        }
+        await _mpv.command(['loadfile', url, 'replace']);
+        if (stream != _stream) return;
+        // The command has run, and with it every message mpv sent before it: what comes now is this stream's.
+        _opened = true;
+        await _sync();
+        if (from == null) return;
+        picture = await _find(stream, from.at, from.fromStart);
+      } finally {
+        if (limit != null) await _mpv.setProperty('demuxer-max-bytes', limit);
+      }
+      if (stream != _stream || _failure != null) return;
+      if (picture != null) await _mpv.command(['seek', picture.toStringAsFixed(3), 'absolute+exact']);
+      // Not when a step was asked for meanwhile: that step is where the time line is going now.
+      if (_seeking == from.at) {
+        _sought = true;
+        if (picture == null) _seeking = null;
+      }
+      if (!_paused) await _mpv.setProperty('pause', 'no');
       await _sync();
     });
     notifyListeners();
     return stream;
   }
+
+  /// Reads the stream until mpv holds the picture `at`: mpv steps only inside the part it holds. Gives the
+  /// picture's timestamp in the stream; null when [_findWait] passed without it, and the stream then plays
+  /// from its first picture.
+  ///
+  /// Where the stream's timestamps are not on the time line of `at`, the picture is the one `fromStart` after
+  /// the stream's first, and [_base] is set.
+  Future<double?> _find(int stream, Duration at, Duration fromStart) async {
+    final until = DateTime.now().add(_findWait);
+    double? target;
+    while (stream == _stream && _failure == null && DateTime.now().isBefore(until)) {
+      final first = double.tryParse(await _mpv.getProperty('demuxer-start-time'));
+      final held = double.tryParse(await _mpv.getProperty('demuxer-cache-time'));
+      if (target == null && first != null) {
+        final wanted = at.inMicroseconds / 1e6;
+        final byClock = first + fromStart.inMicroseconds / 1e6;
+        // The provider's minute is loose, so on one time line the two still differ, by less than a minute
+        // where measured. Other time lines were more than a quarter of an hour apart.
+        target = (wanted - byClock).abs() <= _sameLine.inSeconds ? wanted : byClock;
+        _base = Duration(microseconds: ((wanted - target) * 1e6).round());
+      }
+      // A second more: the step needs the pictures around its target.
+      if (target != null && held != null && held >= target + 1) return target;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    return null;
+  }
+
+  // Less than the screens wait before they call a stream stalled.
+  static const _findWait = Duration(seconds: 15);
+  static const _sameLine = Duration(minutes: 3);
+
+  // What mpv may hold while it looks for a picture: the stream from its start to the picture, up to 2 minutes
+  // and more of a channel. Its usual limit is about one minute.
+  static const _findBytes = 512 * 1024 * 1024;
 
   @override
   void close(int stream) {
@@ -195,14 +269,41 @@ class MpvEngine extends VideoEngine {
   }
 
   @override
-  Duration get position => _seeking ?? (_gotPosition ? _player.state.position : _start);
+  Duration get position => _seeking ?? (_gotPosition ? _player.state.position + _base : _start);
 
   @override
   Duration? get length => _gotLength && _player.state.duration > Duration.zero ? _player.state.duration : null;
 
+  @override
+  Duration? get oldest => _oldest;
+  Duration? _oldest;
+  var _heldAt = DateTime(0);
+
+  /// Reads [oldest] from mpv's cache state, at most once a second: the start of the part held that holds the
+  /// picture.
+  Future<void> _readHeld() async {
+    if (!_opened || DateTime.now().difference(_heldAt) < const Duration(seconds: 1)) return;
+    _heldAt = DateTime.now();
+    final stream = _stream;
+    try {
+      final state = jsonDecode(await _mpv.getProperty('demuxer-cache-state'));
+      // mpv's own time line, as its ranges are; [_base] puts the result on the one asked for.
+      final at = _player.state.position.inMicroseconds / 1e6;
+      Duration? oldest;
+      for (final range in (state as Map)['seekable-ranges'] as List) {
+        final (start, end) = ((range as Map)['start'] as num, range['end'] as num);
+        if (start <= at && at <= end) oldest = Duration(microseconds: (start * 1e6).round()) + _base;
+      }
+      // No part holds the picture: not known, so a step back asks the archive.
+      if (stream == _stream) _oldest = oldest;
+    } catch (_) {
+      // Not known now: no state yet, or a stream with no cache.
+    }
+  }
+
   // mpv's `demuxer-cache-time`, which the library calls the buffer.
   @override
-  Duration? get newest => _gotNewest ? _player.state.buffer : null;
+  Duration? get newest => _gotNewest ? _player.state.buffer + _base : null;
 
   @override
   bool get paused => _paused;
@@ -259,7 +360,7 @@ class MpvEngine extends VideoEngine {
     _sought = false;
     // shortcut: a seek mpv refuses is not told apart, so while paused the time line stays on `to` until playback moves on.
     _queue(() async {
-      await _mpv.command(['seek', (to.inMilliseconds / 1000).toStringAsFixed(3), 'absolute']);
+      await _mpv.command(['seek', ((to - _base).inMilliseconds / 1000).toStringAsFixed(3), 'absolute']);
       _sought = _seeking == to;
     });
     notifyListeners();

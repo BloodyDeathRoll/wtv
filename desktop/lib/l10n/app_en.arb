@@ -245,7 +245,7 @@
   },
   "liveEarlier": "Earlier programmes",
   "liveEarlierHint": "▲  Earlier programmes    ▼  Guide    ◀ ▶  Channels    Enter  Channel list    Space  Pause",
-  "liveGuideHint": "▼  Guide    ◀ ▶  Channels    Enter  Channel list    Space  Pause",
+  "liveGuideHint": "▼  Guide    ◀ ▶  Channels    Enter  Channel list",
   "liveGuide": "Coming up",
   "liveGuideFailed": "The guide could not be loaded",
   "liveNoGuide": "No guide for this channel",

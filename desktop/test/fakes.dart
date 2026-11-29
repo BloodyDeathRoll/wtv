@@ -64,6 +64,10 @@ typedef Rest = Object? Function(String read);
 class FakeEngine extends VideoEngine {
   /// Each stream opened, as (address, second to start at), and the numbers of those closed.
   final opened = <(String, int)>[];
+
+  /// For each stream opened: whether its positions are its own timestamps, the timestamp it plays from, and
+  /// how far from the stream's start that is by the clock.
+  final stamps = <(bool, Duration?, Duration?)>[];
   final closed = <int>[];
   final seeks = <Duration>[];
 
@@ -76,6 +80,8 @@ class FakeEngine extends VideoEngine {
   Duration? length;
   @override
   Duration? newest;
+  @override
+  Duration? oldest;
   @override
   bool paused = false;
   @override
@@ -111,10 +117,11 @@ class FakeEngine extends VideoEngine {
   });
 
   @override
-  int open(String url, {int startSecs = 0}) {
+  int open(String url, {int startSecs = 0, bool stamped = false, ({Duration at, Duration fromStart})? from}) {
     opened.add((url, startSecs));
-    position = Duration(seconds: startSecs);
-    length = newest = null;
+    stamps.add((stamped, from?.at, from?.fromStart));
+    position = from?.at ?? Duration(seconds: startSecs);
+    length = newest = oldest = null;
     paused = started = buffering = ended = false;
     failure = null;
     audioTracks = subtitleTracks = const [];

@@ -296,7 +296,13 @@ void main() {
     setUp(() => backs = 0);
     tearDownAll(first.dispose);
 
-    Future<void> show(WidgetTester tester, {List<Channel> channels = group, int start = 0, Guide? guide}) async {
+    Future<void> show(
+      WidgetTester tester, {
+      List<Channel> channels = group,
+      int start = 0,
+      Guide? guide,
+      DateTime Function() now = DateTime.now,
+    }) async {
       await showScreen(
         tester,
         Actions(
@@ -309,6 +315,7 @@ void main() {
               login: const ProviderLogin('tv.example.com', 'me', 'secret'),
               firstFocus: first,
               all: everything,
+              now: now,
             ),
           ),
         ),
@@ -447,43 +454,47 @@ void main() {
       expect(backs, 1);
     });
 
-    testWidgets('pause: Space pauses live and the banner stays, with how far behind; steps stay in the part kept; '
-        'Back, a step to the newest picture and the end of that part return to live', (tester) async {
+    testWidgets('pause, on a channel with an archive: Space pauses live and the banner stays, with how far behind by the clock; '
+        'steps; Back, a step to the newest picture and the end of the part kept return to live', (tester) async {
       const minute = Duration(minutes: 1);
       const second = Duration(seconds: 1);
+      var clock = DateTime.utc(2026, 11, 29, 10);
       void at(Duration position, Duration newest) => engine.now((e) {
         e.started = true;
         e.position = position;
         e.newest = newest;
       });
-      await show(tester, start: 1);
+      // No guide: the provider's clock is not known, so the archive is not asked and the engine's part is all.
+      await show(tester, now: () => clock);
       // Before the picture there is nothing to pause on.
       await press(tester, LogicalKeyboardKey.space);
       expect(engine.paused, isFalse);
       at(minute * 10, minute * 10 + second * 8);
       await afterBanner(tester);
-      expect(find.text(en.liveGuideHint), findsNothing);
+      expect(find.text(en.liveEarlierHint), findsNothing);
 
       // Space pauses the live picture; it does not open the channel list.
       await press(tester, LogicalKeyboardKey.space);
       expect([engine.paused, engine.opened.length, find.text(en.liveChannels)], [isTrue, 1, findsNothing]);
-      // Five minutes on, the stream has grown by them. The banner stays while paused.
-      engine.newest = minute * 15 + second * 8;
+      // Five minutes on. The banner stays while paused, and counts from live's newest picture at the pause.
+      clock = clock.add(minute * 5);
+      engine.newest = minute * 11;
       await afterBanner(tester);
       expect([find.text(en.livePausedBehind('5:08')), find.text(en.liveCatchupHint)], everyElement(findsOneWidget));
 
-      // Enter plays, as in catch-up. The newest picture comes in parts: the number does not move back and forth.
+      // Enter plays, as in catch-up. Played on, the picture stays as far behind.
       await press(tester, LogicalKeyboardKey.enter);
       expect([engine.paused, find.text(en.liveBehind('5:08'))], [isFalse, findsOneWidget]);
+      clock = clock.add(second * 4);
       engine.position = minute * 10 + second * 4;
       await tester.pump(positionTick);
       expect(find.text(en.liveBehind('5:08')), findsOneWidget);
       await afterBanner(tester);
       expect(find.textContaining('behind live'), findsNothing);
 
-      // Left and Right step inside the part kept, not through the channels.
+      // Left and Right step, not through the channels.
       await press(tester, LogicalKeyboardKey.arrowLeft);
-      expect([engine.seeks.last, find.text(en.liveBehind('5:34'))], [minute * 10 - second * 26, findsOneWidget]);
+      expect([engine.seeks.last, find.text(en.liveBehind('5:38'))], [minute * 9 + second * 34, findsOneWidget]);
       await press(tester, LogicalKeyboardKey.arrowRight);
       expect([engine.seeks.last, engine.opened.length], [minute * 10 + second * 4, 1]);
 
@@ -504,8 +515,8 @@ void main() {
 
       // Back returns to live on a new stream, and stays on the page.
       await press(tester, LogicalKeyboardKey.escape);
-      expect([engine.opened.length, engine.opened.last, backs], [2, (_live(1002), 0), 0]);
-      expect([find.textContaining('behind live'), find.text(en.liveGuideHint)], [findsNothing, findsOneWidget]);
+      expect([engine.opened.length, engine.opened.last, backs], [2, (_live(1001), 0), 0]);
+      expect([find.textContaining('behind live'), find.text(en.liveEarlierHint)], [findsNothing, findsOneWidget]);
 
       // A step forward that reaches the newest picture is live again; one short of it is a step.
       at(minute, minute + second * 8);
@@ -527,7 +538,7 @@ void main() {
       expect([engine.opened.length, find.text(en.livePauseRanOut), find.textContaining(en.liveFailed)], [4, findsOneWidget, findsNothing]);
       await afterBanner(tester);
       await press(tester, LogicalKeyboardKey.info);
-      expect([find.text(en.liveGuideHint), find.text(en.livePauseRanOut)], [findsOneWidget, findsNothing]);
+      expect([find.text(en.liveEarlierHint), find.text(en.livePauseRanOut)], [findsOneWidget, findsNothing]);
 
       // Behind live, after a failed read the stream is closed: a step is live again.
       at(minute, minute + second * 8);
@@ -535,6 +546,169 @@ void main() {
       engine.now((e) => e.failure = 'HTTP 500');
       await press(tester, LogicalKeyboardKey.arrowLeft);
       expect([engine.opened.length, engine.seeks.length, find.textContaining(en.liveFailed)], [5, 3, findsNothing]);
+    });
+
+    testWidgets('no pause on a channel without an archive: Space, the pause key and a click change nothing, '
+        'and the banner offers no pause', (tester) async {
+      await show(tester, start: 1);
+      engine.now((e) {
+        e.started = true;
+        e.position = const Duration(minutes: 1);
+        e.newest = const Duration(minutes: 1, seconds: 8);
+      });
+      await afterBanner(tester);
+      await press(tester, LogicalKeyboardKey.space);
+      await press(tester, LogicalKeyboardKey.mediaPause);
+      await press(tester, LogicalKeyboardKey.mediaPlayPause);
+      await tester.tapAt(const Offset(480, 100));
+      await tester.pumpAndSettle();
+      expect([engine.paused, engine.opened.length, find.textContaining('behind live')], [isFalse, 1, findsNothing]);
+      expect([find.text(en.liveGuideHint), find.textContaining('Pause')], [findsOneWidget, findsNothing]);
+      // Left and Right still change channel.
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(engine.opened.last, (_live(1003), 0));
+    });
+
+    testWidgets('a pause on a channel with an archive goes on from the archive: when the part kept ends, on a step out of it '
+        'and when the window is shown again; it is behind live by the clock, and near live a step forward is live', (tester) async {
+      const minute = Duration(minutes: 1);
+      const second = Duration(seconds: 1);
+      // The stream's own timestamps, 12 hours in: live and the archive share them.
+      const t = Duration(hours: 12);
+      var clock = DateTime.utc(2026, 11, 29, 10, 7, 30);
+      String archive(String minute) => 'https://tv.example.com/timeshift/me/secret/120/2026-11-29:$minute/1001.ts';
+      void at(Duration position, Duration? newest) => engine.now((e) {
+        e.started = true;
+        e.position = position;
+        e.newest = newest;
+      });
+      final now = _now();
+      Object? guide(String action, int id) => [programme('News', now - 600, now + 600)];
+      await show(tester, guide: guide, now: () => clock);
+      expect(engine.stamps, [(true, null, null)]);
+      at(t, t + second * 8);
+      await afterBanner(tester);
+
+      // Paused at 10:07:30, for 40 minutes. The engine stopped reading after one: the banner goes by the clock.
+      await press(tester, LogicalKeyboardKey.space);
+      clock = clock.add(minute * 40);
+      engine.newest = t + minute;
+      await tester.pump(positionTick);
+      expect(find.text(en.livePausedBehind('40:08')), findsOneWidget);
+
+      // Play: the part the engine kept plays on, and 21 minutes later the provider closes the stream. Its last
+      // picture was live's newest at 10:28:22. The archive goes on from that picture: in the window that
+      // begins the minute before it, 82 s from the window's start.
+      await press(tester, LogicalKeyboardKey.space);
+      clock = clock.add(minute * 21);
+      engine.now((e) {
+        e.position = t + minute * 21;
+        e.ended = true;
+      });
+      await tester.pumpAndSettle();
+      expect([engine.opened.last, engine.stamps.last], [(archive('10-27'), 0), (true, t + minute * 21, second * 82)]);
+      expect([find.text(en.liveBehind('40:08')), find.text(en.livePauseRanOut)], [findsOneWidget, findsNothing]);
+
+      // A step forward inside the part the engine holds of the archive is a step.
+      at(t + minute * 21, t + minute * 22);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect([engine.seeks, engine.opened.length], [
+        [t + minute * 21 + second * 30],
+        2,
+      ]);
+      // A step back inside the part held is a step too.
+      engine.oldest = t + minute * 21;
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect([engine.seeks.last, engine.opened.length], [t + minute * 21, 2]);
+      // One before it opens the archive at that picture: in the window from 10:26, 112 s in.
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect([engine.opened.last, engine.stamps.last, engine.opened.length], [
+        (archive('10-26'), 0),
+        (true, t + minute * 20 + second * 30, second * 112),
+        3,
+      ]);
+      expect(find.text(en.liveBehind('40:38')), findsOneWidget);
+      // So does a step forward past the newest picture the engine holds, which is not live's.
+      at(t + minute * 21, t + minute * 21 + second * 20);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect([engine.opened.last, engine.stamps.last, engine.opened.length], [
+        (archive('10-27'), 0),
+        (true, t + minute * 21 + second * 30, second * 112),
+        4,
+      ]);
+
+      // The window hidden while paused, for an hour: the stream is closed. Shown again, the archive opens
+      // at the same picture, paused.
+      at(t + minute * 21 + second * 30, t + minute * 22);
+      await press(tester, LogicalKeyboardKey.space);
+      setWindow(tester, AppLifecycleState.hidden);
+      expect(engine.closed.last, 4);
+      clock = clock.add(minute * 60);
+      setWindow(tester, AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect([engine.opened.last, engine.stamps.last, engine.paused], [
+        (archive('10-27'), 0),
+        (true, t + minute * 21 + second * 30, second * 112),
+        isTrue,
+      ]);
+      expect(find.text(en.livePausedBehind('1:39:38')), findsOneWidget);
+
+      // Back is live again, by the timestamps as before.
+      await press(tester, LogicalKeyboardKey.escape);
+      expect([engine.opened.last, engine.stamps.last, backs], [(_live(1001), 0), (true, null, null), 0]);
+
+      // Near live the archive may not hold the picture yet: it is not asked. A pause of a minute: a step back is
+      // left to the engine, the steps forward stay in the part it holds, and the one that reaches the newest
+      // picture is live again.
+      at(t, t + second * 8);
+      await press(tester, LogicalKeyboardKey.space);
+      clock = clock.add(minute);
+      engine.newest = t + second * 68;
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect([engine.seeks.last, engine.opened.length, find.text(en.livePausedBehind('1:38'))], [t - second * 30, 6, findsOneWidget]);
+      await press(tester, LogicalKeyboardKey.arrowRight, times: 2);
+      expect([engine.seeks.last, engine.opened.length], [t + second * 30, 6]);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect([engine.opened.last, engine.opened.length], [(_live(1001), 0), 7]);
+
+      // A stream of the archive that ends before it plays is not opened again: live, and the banner says why.
+      // (Paused at 12:09:30 on the picture that was live's newest at 12:09:22.)
+      at(t, t + second * 8);
+      await press(tester, LogicalKeyboardKey.space);
+      clock = clock.add(minute * 30);
+      await press(tester, LogicalKeyboardKey.space);
+      engine.now((e) => e.ended = true);
+      await tester.pumpAndSettle();
+      expect(engine.opened.last.$1, archive('12-08'));
+      engine.now((e) => e.ended = true);
+      await tester.pumpAndSettle();
+      expect([engine.opened.last, engine.opened.length, find.text(en.livePauseRanOut)], [(_live(1001), 0), 9, findsOneWidget]);
+      // Nor one that plays and ends again before it gets further than the last: so a window cut short is not
+      // asked for again and again.
+      at(t, t + second * 8);
+      await press(tester, LogicalKeyboardKey.space);
+      clock = clock.add(minute * 30);
+      await press(tester, LogicalKeyboardKey.space);
+      engine.now((e) => e.ended = true);
+      await tester.pumpAndSettle();
+      expect(engine.opened.length, 10);
+      at(t + second * 5, t + second * 20);
+      engine.now((e) => e.ended = true);
+      await tester.pumpAndSettle();
+      expect([engine.opened.last, engine.opened.length, find.text(en.livePauseRanOut)], [(_live(1001), 0), 11, findsOneWidget]);
+
+      // Without a guide the provider's clock is not known: the end of the part kept is live again.
+      await show(tester, now: () => clock);
+      at(t, t + second * 8);
+      await press(tester, LogicalKeyboardKey.space);
+      clock = clock.add(minute * 30);
+      await press(tester, LogicalKeyboardKey.space);
+      engine.now((e) => e.ended = true);
+      await tester.pumpAndSettle();
+      expect([engine.opened.last, find.text(en.livePauseRanOut)], [(_live(1001), 0), findsOneWidget]);
+      // A channel without an archive plays as before, counted from the stream's start.
+      await show(tester, start: 1);
+      expect(engine.stamps.last, (false, null, null));
     });
 
     testWidgets('Down shows what is on with its description, and what comes after', (tester) async {
