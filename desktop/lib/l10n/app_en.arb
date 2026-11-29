@@ -244,14 +244,31 @@
     }
   },
   "liveEarlier": "Earlier programmes",
-  "liveEarlierHint": "▲  Earlier programmes    ▼  Guide    ◀ ▶  Channels    Enter  Channel list",
-  "liveGuideHint": "▼  Guide    ◀ ▶  Channels    Enter  Channel list",
+  "liveEarlierHint": "▲  Earlier programmes    ▼  Guide    ◀ ▶  Channels    Enter  Channel list    Space  Pause",
+  "liveGuideHint": "▼  Guide    ◀ ▶  Channels    Enter  Channel list    Space  Pause",
   "liveGuide": "Coming up",
   "liveGuideFailed": "The guide could not be loaded",
   "liveNoGuide": "No guide for this channel",
   "liveCatchupPaused": "Paused",
   "liveCatchupHint": "◀ ▶ Back or forward 30 s (hold for faster)    Enter Pause",
   "liveCatchup": "Catch-up · Back returns to live",
+  "livePausedBehind": "Paused · {time} behind live",
+  "@livePausedBehind": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "liveBehind": "{time} behind live · Back returns to live",
+  "@liveBehind": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "livePauseRanOut": "Back to live: the pause was longer than the app keeps",
   "liveArchiveFailed": "Earlier programmes could not be loaded",
   "liveNoArchive": "No earlier programmes to play back yet",
   "removeFromWatchlist": "Remove from watchlist",
