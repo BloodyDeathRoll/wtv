@@ -190,9 +190,8 @@ fun LivePlayerScreen(
         val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(mapOf("Range" to "bytes=0-"))
         ProgressiveMediaSource.Factory(http, clockOf.extractors)
     }
-    // A channel without an archive, paused: the live stream written to the device. One file, the app's own; one left
-    // by a stop of the app goes at once.
-    val recording = remember { LiveRecording(java.io.File(context.cacheDir, "live-pause.ts")).also { it.delete() } }
+    // A channel without an archive, paused: the live stream written to the device, in files of the app's own.
+    val recording = remember { LiveRecording(context.cacheDir) }
     // The open stream's own timestamp (µs, on live's time line) at `ms` of its positions; null before its first picture.
     fun rawUs(ms: Long = player.currentPosition): Long? = clockOf.offsetUs?.let { ms * 1000 + it + lineUs }
 
