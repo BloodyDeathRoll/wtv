@@ -108,10 +108,10 @@ one channel and one run.
 - **The 21 minutes are the cache limit.** `demuxer-max-bytes` was 32 MiB. In
   both tests mpv stopped reading when its own count of the cache ahead of the
   picture reached 33.6 MB, which is 32 MiB. The file on disk then held 784 MB
-  and 783 MB. So with the cache on disk mpv does not count the video's bytes,
-  and the limit is not 32 MiB of video. The channel of the steps test was not
-  written down. The time the limit gives on a channel with another bit rate or
-  frame rate is not measured.
+  and 783 MB: about 23 times mpv's count. Why is not known, and D5-1 finds out.
+  The channel of the steps test was not written down. The time the limit gives
+  on a channel with another bit rate or frame rate is not measured; a channel
+  with a higher bit rate may hold less than 21 minutes.
 - **A paused live stream.** On a channel of 4.9 Mbit/s, mpv read on for
   21 minutes of the pause (783 MB on disk) and then stopped reading. The
   provider left the unread connection open for the 9 minutes that remained of
@@ -141,8 +141,9 @@ P7-1 measures these for Media3, before any TV app code is written:
   connection nobody reads.
 
 For mpv, D5-1 measures where its file on disk is, whether the file stops
-growing while a stream plays, what happens when the disk is full, and a
-timeshift stream followed for longer than the 2 minutes of D4-1.
+growing while a stream plays, what happens when the disk is full, what mpv
+counts against its cache limit when the cache is on disk, and a timeshift
+stream followed for longer than the 2 minutes of D4-1.
 
 ### Known costs
 
