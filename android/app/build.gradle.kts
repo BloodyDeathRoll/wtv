@@ -22,8 +22,8 @@ android {
         minSdk = 26
         // Behind compileSdk on purpose: the app has only been run on API 36.
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.7.0"
+        versionCode = 8
+        versionName = "0.8.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // The WTV database's public URL and publishable key (meant for apps;
