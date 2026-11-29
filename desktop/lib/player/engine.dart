@@ -19,7 +19,16 @@ class MediaTrack {
 /// provider's streams. Listeners are told of every change but [position]'s.
 abstract class VideoEngine extends ChangeNotifier {
   /// Opens `url` and plays it from `startSecs`. Returns the stream's number, for [close].
-  int open(String url, {int startSecs = 0});
+  ///
+  /// `stamped`, for a live channel: [position] and [newest] are then the stream's own timestamps, which
+  /// the channel's archive shares, and not counted from the stream's start.
+  ///
+  /// `from`, with `stamped`, for the archive of a channel on air. It is read as a stream with no known length,
+  /// so it follows live, and plays from the picture with the timestamp `at`. The engine reads the stream until
+  /// it holds that picture; until then the stream counts as opening. The archive of some channels has
+  /// timestamps of its own: the picture is then the one `fromStart` after the stream's first, where the clock
+  /// puts it, and [position] and [newest] are still on the time line of `at`.
+  int open(String url, {int startSecs = 0, bool stamped = false, ({Duration at, Duration fromStart})? from});
 
   /// Closes stream `stream`. Nothing if a later [open] has replaced it.
   void close(int stream);

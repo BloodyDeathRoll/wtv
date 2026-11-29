@@ -94,6 +94,17 @@ String? timeshiftUrl(ProviderLogin login, int streamId, Programme programme) {
   return '${serverBase(login)}/timeshift/${_seg(login.user.trim())}/${_seg(login.password)}/$minutes/$day:$hour-$minute/$streamId.ts';
 }
 
+/// The address of a live channel's archive, for [liveShiftMinutes] from the minute of `startSecs` (Unix seconds).
+/// While that window is on air the provider sends what it has and then follows live; the stream ends when
+/// the window does. `clockOffset`: [providerClockOffset].
+String liveShiftUrl(ProviderLogin login, int streamId, int startSecs, int clockOffset) {
+  final at = DateTime.fromMillisecondsSinceEpoch((startSecs + clockOffset) * 1000, isUtc: true).toIso8601String();
+  final start = '${at.substring(0, 10)}:${at.substring(11, 13)}-${at.substring(14, 16)}';
+  return '${serverBase(login)}/timeshift/${_seg(login.user.trim())}/${_seg(login.password)}/$liveShiftMinutes/$start/$streamId.ts';
+}
+
+const liveShiftMinutes = 120;
+
 /// Java's `URLEncoder.encode` with a space as `%20`: the addresses are the TV app's byte for byte.
 String _seg(String text) =>
     Uri.encodeQueryComponent(text).replaceAll('+', '%20').replaceAll('%2A', '*').replaceAll('~', '%7E');
