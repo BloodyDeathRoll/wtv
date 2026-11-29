@@ -287,11 +287,15 @@ class MpvEngine extends VideoEngine {
     final stream = _stream;
     try {
       final state = jsonDecode(await _mpv.getProperty('demuxer-cache-state'));
+      // mpv's own time line, as its ranges are; [_base] puts the result on the one asked for.
       final at = _player.state.position.inMicroseconds / 1e6;
+      Duration? oldest;
       for (final range in (state as Map)['seekable-ranges'] as List) {
         final (start, end) = ((range as Map)['start'] as num, range['end'] as num);
-        if (stream == _stream && start <= at && at <= end) _oldest = Duration(microseconds: (start * 1e6).round()) + _base;
+        if (start <= at && at <= end) oldest = Duration(microseconds: (start * 1e6).round()) + _base;
       }
+      // No part holds the picture: not known, so a step back asks the archive.
+      if (stream == _stream) _oldest = oldest;
     } catch (_) {
       // Not known now: no state yet, or a stream with no cache.
     }
