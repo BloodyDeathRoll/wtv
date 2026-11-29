@@ -223,6 +223,30 @@ play state from the audio service.
 - Paused, the app went to the TV's Home for 40 s and came back on the archive
   at the same picture, paused. Steps forward reached live.
 
+### Measured on the TV for Phase 8 (P8-1)
+
+On 2026-11-29, on the streamer (19 GB free, 2 GB of memory), with Media3
+1.11.1 and throwaway code, channel 3345. One run each.
+
+- **Writing the stream.** A reader of the app's own wrote the live channel to
+  a file in the app's cache folder as it came: 44 to 46 MB a minute, with no
+  gap through a pause of 4 minutes.
+- **Playing the file as it grows.** Media3 played the file through a data
+  source that waits at the file's end for more. Paused for 4 minutes, play
+  went on from the paused picture. With no length the file cannot be stepped
+  in: a step of 30 s went to its start.
+- **The file with its length.** Opened with the length it had then, Media3
+  knew the file's duration and could seek: to the paused picture exactly in
+  331 ms, steps of 30 s, -30 s and 60 s landed where asked (the extra 2 s are
+  the play between the readings), and at that length it ended. So the file is
+  opened again, with its new length, at the picture it ended on.
+- **Memory is not the way.** The streamer has 2 GB of memory for everything,
+  and an hour is 2.6 GB.
+
+What this settles for the TV (O2): the pause on a channel without an archive
+is kept in a file on the streamer, up to an hour, as on the desktop. The
+pause is offered only while the device has room for the hour.
+
 ### Not measured
 
 - Media3: how long the archive plays on past the length known at the open.
@@ -307,7 +331,7 @@ app's are D4-1 to D5-3 in `docs/PLAN-DESKTOP.md`.
 
 | Id | Work package |
 |---|---|
-| P8-1 | Proof on the streamer: Media3 playing a file that is still being written, the free space and the write speed. It decides O2 for the TV |
+| P8-1 | Proof on the streamer: Media3 playing a file that is still being written, the free space and the write speed. It decides O2 for the TV. Done on 2026-11-29: see Measured on the TV for Phase 8 (P8-1) |
 | P8-2 | The live stream goes through a file on the device, and the pause lasts up to the O2 limit. The file is deleted on a channel change, on leaving the screen, at the limit, and at the app's next start |
 | P8-3 | Release, as P7-4 |
 
