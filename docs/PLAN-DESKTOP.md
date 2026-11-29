@@ -161,6 +161,17 @@ P8-3). Planned on 2026-11-29.
 | D5-2 | A paused live stream is kept on the computer's disk, by the method D5-1 proved, up to the O2 limit. What was kept is deleted on a channel change, on leaving the screen, and at the app's next start |
 | D5-3 | Release, as D4-4 |
 
+### Phase 6 — Search by director and writer
+
+Search finds directors and writers, as it finds actors. The decisions, the
+measurements and the server and TV packages (P9-1 to P9-3) are in
+`docs/PLAN-CREW-SEARCH.md`. Planned on 2026-11-29.
+
+| Id | Work package |
+|---|---|
+| D6-1 | The role tag (Actor, Director, Writer, Creator) on people in Search, and the person page with every title the person acted in, directed, wrote or created, under a heading per role. Needs P9-1, the server part |
+| D6-2 | Release: the desktop builds on the draft release |
+
 ## 5. Effect on WTV-public
 
 - G2-7 deletes the server's catalog copy. Desktop version 1 reads that copy, so

@@ -102,3 +102,4 @@ Not in either goal:
 - Catch-up on M3U channels.
 - Desktop app (`docs/PLAN-DESKTOP.md`).
 - Pausing live TV (`docs/PLAN-LIVE-PAUSE.md`).
+- Search by director and writer (`docs/PLAN-CREW-SEARCH.md`).
