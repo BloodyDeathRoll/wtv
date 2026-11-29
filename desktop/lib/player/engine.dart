@@ -42,6 +42,10 @@ abstract class VideoEngine extends ChangeNotifier {
   /// ahead of the picture. Null until known. Listeners are not told of its changes.
   Duration? get newest;
 
+  /// The oldest moment of the stream the engine holds around [position], on its time line: how far back a
+  /// step can go in what is held. Null until known. Listeners are not told of its changes.
+  Duration? get oldest;
+
   bool get paused;
 
   /// Playback has begun: the stream opened and its first picture or sound played.

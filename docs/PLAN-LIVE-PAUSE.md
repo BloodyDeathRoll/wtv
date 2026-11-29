@@ -13,8 +13,8 @@ numbering of `docs/PLAN.md`.
 
 ## 1. Product
 
-- **Pause on every live channel.** Play continues from the paused picture. The
-  viewer is then behind live.
+- **Pause on live channels with an archive.** Play continues from the paused
+  picture. The viewer is then behind live.
 - **Behind live works like catch-up.** The banner shows how far behind live the
   picture is, and stays while paused. Left and Right step 30 s, or 2 minutes a
   step while held. Back returns to live. A step forward past the newest picture
@@ -23,11 +23,10 @@ numbering of `docs/PLAN.md`.
   settles it for Media3.
 - **Channels with an archive** (95 of the provider's 584). The pause can last
   as long as the channel's archive: 3 to 32 days.
-- **Channels without an archive.** In Phase 7 (desktop: Phase 4) the pause is
-  short: as long as the player itself holds the stream, which the proofs
-  measure. When that part runs out, the picture returns to live and says so.
-  Phase 8 (desktop: Phase 5) makes the pause long, kept in a file on the
-  device.
+- **Channels without an archive: no pause.** The player itself holds about a
+  minute of a paused stream (62 s measured with mpv in the app), which is too
+  short to be of use. Decided on 2026-11-29. Phase 8 (desktop: Phase 5) is the
+  only way these channels could get a pause: kept in a file on the device.
 - **Nothing is saved.** A channel change or leaving the screen drops the pause,
   as with catch-up.
 - **Both apps.** The TV phases and the desktop phases may run in parallel.
@@ -131,8 +130,8 @@ below are mpv outside the app only.
 What this settles for the desktop app:
 
 - O3: in the app, mpv holds about a minute of a paused live stream (see the
-  correction above). Channels without an archive get that short pause in
-  Phase 4, and Phase 5 makes it long.
+  correction above). That is too short, so channels without an archive get no
+  pause (decided on 2026-11-29).
 - A step past the part mpv holds opens a new timeshift address, from the
   minute before the picture wanted.
 - The timeshift stream of a paused channel opens as not seekable, and its
@@ -199,7 +198,7 @@ stream followed for longer than the 2 minutes of D4-1.
 |---|---|---|
 | O1 | The pause key on the TV. The remote's play/pause key is used if the remote has one. The remote's keys are not checked yet: the TV streamer could not be reached on 2026-11-29, and P7-1 checks them. On live, OK opens the channel list today, so a remote without that key needs another way | P7-2 |
 | O2 | The longest pause on a channel without an archive, and what happens at the limit: play on by itself, or return to live. The limit comes from the free space and the write speed together (44 MB a minute is 2.6 GB an hour), and a full disk counts as the limit | P8-1 for the TV, D5-1 for the desktop |
-| O3 | Pause on channels without an archive before the long pause is built. Desktop: settled in D4-3 (mpv in the app held 62 s on the one channel measured), so they get a short pause in Phase 4. TV: if P7-1 finds that Media3 holds a paused stream for a few seconds only, these channels may get no pause until Phase 8 | P7-2 for the TV |
+| O3 | Decided on 2026-11-29: no pause on channels without an archive, in both apps. mpv in the desktop app held 62 s of a paused stream, too short a pause to be of use | Settled |
 
 ## 4. Work packages
 
@@ -212,7 +211,7 @@ app's are D4-1 to D5-3 in `docs/PLAN-DESKTOP.md`.
 | Id | Work package |
 |---|---|
 | P7-1 | Proof, with throwaway code on the TV. It measures the list under Not measured for Media3 and checks the TV remote's keys (O1). The results go into section 2 |
-| P7-2 | Pause on every live channel. The pause key, the banner while paused and while behind live, Back to live, and the return to live with a message when the kept part runs out |
+| P7-2 | Pause on live channels with an archive; none on the others (O3). The pause key, the banner while paused and while behind live, Back to live, and the return to live with a message when the kept part runs out |
 | P7-3 | Long pause on archive channels. The timeshift stream from the paused picture, exact by timestamp; steps back and forward; a step forward past the newest picture returns to live. A channel change and the app going to the background follow the catch-up rules |
 | P7-4 | Release: the TV build on the Play internal test track |
 

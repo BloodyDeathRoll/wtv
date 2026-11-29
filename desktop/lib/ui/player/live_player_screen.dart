@@ -24,18 +24,20 @@ import 'player_screen.dart' show clock;
 /// Enter opens the channel list, Down what is on with the channel's guide.
 /// Back leaves. Nothing is saved.
 ///
-/// Pause, on every channel: Space and the keyboard's play key pause the live
-/// picture and play it again. The picture is then behind live, and the screen
-/// works as in catch-up (below): the banner shows how far behind, Left and
-/// Right step inside the part the engine holds, Enter pauses, and Back returns
-/// to live. So does a step forward to the newest picture, and the end of the
-/// part the engine kept, which the banner then says.
+/// Pause, on channels that keep an archive only: without one the engine holds
+/// about a minute of the stream, too short a pause to be of use (decided on
+/// 2026-11-29). Space and the keyboard's play key pause the live picture and
+/// play it again. The picture is then behind live, and the screen works as in
+/// catch-up (below): the banner shows how far behind, Left and Right step,
+/// Enter pauses, and Back returns to live. So does a step forward to the
+/// newest picture.
 ///
-/// On a channel that keeps an archive the pause has no such end, once the
-/// picture is [archiveLag] behind live. The picture then comes from the
-/// provider's archive of the channel, found by its timestamp: when the part
-/// the engine kept has played to its end, on a step back or out of that part,
-/// and when the window is shown again.
+/// Once the picture is [archiveLag] behind live it comes from the provider's
+/// archive of the channel, found by its timestamp: when the part the engine
+/// kept has played to its end, on a step back or out of that part, and when
+/// the window is shown again. Where that cannot be (no guide gives the
+/// provider's clock), the end of the part kept returns to live, and the
+/// banner says so.
 ///
 /// Catch-up, on channels that keep an archive: Up opens the earlier
 /// programmes; one chosen plays from its start in place of the live picture.
@@ -45,7 +47,7 @@ import 'player_screen.dart' show clock;
 /// paused. Back (or a channel change) returns to live.
 ///
 /// The mouse: moving it shows the banner, a click on the picture pauses and
-/// plays, a click on the banner opens the channel list, and the rows of a
+/// plays (on a channel without an archive it shows the banner), a click on the banner opens the channel list, and the rows of a
 /// panel can be clicked.
 class LivePlayerScreen extends StatefulWidget {
   const LivePlayerScreen({
@@ -103,6 +105,8 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
   // On a channel with an archive, from the first pause: the newest picture live had then, and the clock then.
   // Live and the archive carry the same timestamps, so this puts any picture of either on the clock.
   ({Duration pts, DateTime at})? _edge;
+  // Where the last stream of the archive that played to its end ended: the next one must get further.
+  Duration? _endedAt;
   // Live came back because the part the engine kept ran out: the banner says so until it goes.
   var _ranOut = false;
   _Panel? _panel;
@@ -159,6 +163,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     final at = _hiddenAt;
     if (at == null) return;
     _hiddenAt = null;
+    // Behind live, the archive from the picture; else catch-up where it was, or live.
     if (_behind && _shift(at)) return _showBanner();
     _play(startSecs: _catchup != null ? at.inSeconds : 0);
   }
@@ -189,7 +194,7 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     // A new stream starts at the live picture: the pause is dropped.
     _behind = _ranOut = false;
     _gap = Duration.zero;
-    _edge = null;
+    _edge = _endedAt = null;
     // A live channel with an archive plays by the stream's own timestamps: its archive is found by them.
     _stream = _engine.open(url, startSecs: startSecs, stamped: shifted == null && _channel.archiveDays > 0);
     _onEngine();
@@ -239,8 +244,12 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
       if (_behind) {
         // The provider closed the stream during the pause, and the part the engine kept played to its end.
         // Or the archive's window did. With an archive the picture goes on from there, on the next window;
-        // not from a stream that ended before it played, which would end again.
-        if (e.started && _shift(e.position)) return _showBanner();
+        // not from a stream that ended before it played or got no further than the last, which would end again.
+        final last = _endedAt;
+        _endedAt = e.position;
+        if (e.started && (last == null || e.position > last + catchupEndMargin) && _shift(e.position)) {
+          return _showBanner();
+        }
         return _toLive(ranOut: true);
       }
       // A live stream has no end: the provider closed it.
@@ -321,35 +330,26 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
   void _toggle() {
     if (_engine.paused) {
       _engine.play();
-    } else if (_catchup != null || _engine.started) {
-      // A live channel that has not started has no picture to pause on.
+    } else if (_catchup != null || (_engine.started && _channel.archiveDays > 0)) {
+      // A live channel that has not started has no picture to pause on, and one without an archive no pause.
       // Live, paused: from here the picture is behind live.
       if (_catchup == null && !_behind) {
         _behind = true;
-        if (_channel.archiveDays > 0) _edge = (pts: _engine.newest ?? _engine.position, at: widget.now());
+        _edge = (pts: _engine.newest ?? _engine.position, at: widget.now());
       }
       _engine.pause();
     }
     _showBanner();
   }
 
-  /// Sets [_gap]: how far the picture is behind the newest one the engine holds. The newest arrives in parts of
-  /// some seconds, so while playing the plain difference moves back and forth: its largest value since the last
-  /// pause or step is the one kept.
-  ///
-  /// On a channel with an archive it is by the clock: the engine does not hold the archive's stream up to
-  /// live, and stops reading a paused live stream when its cache is full.
+  /// Sets [_gap]: how far the picture is behind live, by the clock since the pause. Not by the newest picture
+  /// the engine holds: it does not hold the archive's stream up to live, and stops reading a paused live
+  /// stream when its cache is full.
   void _measure() {
-    if (!_behind) return;
-    if (_edge case final edge?) {
-      final gap = widget.now().difference(edge.at) - (_engine.position - edge.pts);
-      _gap = gap > Duration.zero ? gap : Duration.zero;
-      return;
-    }
-    final newest = _engine.newest;
-    if (newest == null) return;
-    final gap = newest > _engine.position ? newest - _engine.position : Duration.zero;
-    if (_engine.paused || gap > _gap) _gap = gap;
+    final edge = _edge;
+    if (!_behind || edge == null) return;
+    final gap = widget.now().difference(edge.at) - (_engine.position - edge.pts);
+    _gap = gap > Duration.zero ? gap : Duration.zero;
   }
 
   /// A number typed goes to that channel, from wherever the screen is.
@@ -387,14 +387,15 @@ class _LivePlayerScreenState extends State<LivePlayerScreen> {
     final held = now - _downAt >= heldAfter;
     if (_catchup == null) {
       // Behind live the engine steps only inside the part it holds, about a minute each way, and a step past
-      // that part does nothing. So a step back, a step forward out of that part and a step after a failed read
-      // are a new stream: the archive from there, if the channel has one and the picture is in it. If not, a
-      // step forward is live again, and a step back is left to the engine, which stops at the oldest picture
-      // it holds.
+      // that part does nothing. So a step out of it, and a step after a failed read, are a new stream: the
+      // archive from there, if the picture is in it. If not, a step forward is live again, and a step back is
+      // left to the engine, which stops at the oldest picture it holds.
       final to = nextPosition(e.position, null, forward: forward, held: held);
       final newest = e.newest;
+      final oldest = e.oldest;
       final failed = e.failure != null;
-      if (failed || !forward || newest == null || to >= newest - catchupEndMargin) {
+      final out = forward ? newest == null || to >= newest - catchupEndMargin : oldest == null || to < oldest;
+      if (failed || out) {
         if (_shift(to)) {
           _showBanner();
           return true;

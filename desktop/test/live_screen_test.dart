@@ -454,43 +454,47 @@ void main() {
       expect(backs, 1);
     });
 
-    testWidgets('pause: Space pauses live and the banner stays, with how far behind; steps stay in the part kept; '
-        'Back, a step to the newest picture and the end of that part return to live', (tester) async {
+    testWidgets('pause, on a channel with an archive: Space pauses live and the banner stays, with how far behind by the clock; '
+        'steps; Back, a step to the newest picture and the end of the part kept return to live', (tester) async {
       const minute = Duration(minutes: 1);
       const second = Duration(seconds: 1);
+      var clock = DateTime.utc(2026, 11, 29, 10);
       void at(Duration position, Duration newest) => engine.now((e) {
         e.started = true;
         e.position = position;
         e.newest = newest;
       });
-      await show(tester, start: 1);
+      // No guide: the provider's clock is not known, so the archive is not asked and the engine's part is all.
+      await show(tester, now: () => clock);
       // Before the picture there is nothing to pause on.
       await press(tester, LogicalKeyboardKey.space);
       expect(engine.paused, isFalse);
       at(minute * 10, minute * 10 + second * 8);
       await afterBanner(tester);
-      expect(find.text(en.liveGuideHint), findsNothing);
+      expect(find.text(en.liveEarlierHint), findsNothing);
 
       // Space pauses the live picture; it does not open the channel list.
       await press(tester, LogicalKeyboardKey.space);
       expect([engine.paused, engine.opened.length, find.text(en.liveChannels)], [isTrue, 1, findsNothing]);
-      // Five minutes on, the stream has grown by them. The banner stays while paused.
-      engine.newest = minute * 15 + second * 8;
+      // Five minutes on. The banner stays while paused, and counts from live's newest picture at the pause.
+      clock = clock.add(minute * 5);
+      engine.newest = minute * 11;
       await afterBanner(tester);
       expect([find.text(en.livePausedBehind('5:08')), find.text(en.liveCatchupHint)], everyElement(findsOneWidget));
 
-      // Enter plays, as in catch-up. The newest picture comes in parts: the number does not move back and forth.
+      // Enter plays, as in catch-up. Played on, the picture stays as far behind.
       await press(tester, LogicalKeyboardKey.enter);
       expect([engine.paused, find.text(en.liveBehind('5:08'))], [isFalse, findsOneWidget]);
+      clock = clock.add(second * 4);
       engine.position = minute * 10 + second * 4;
       await tester.pump(positionTick);
       expect(find.text(en.liveBehind('5:08')), findsOneWidget);
       await afterBanner(tester);
       expect(find.textContaining('behind live'), findsNothing);
 
-      // Left and Right step inside the part kept, not through the channels.
+      // Left and Right step, not through the channels.
       await press(tester, LogicalKeyboardKey.arrowLeft);
-      expect([engine.seeks.last, find.text(en.liveBehind('5:34'))], [minute * 10 - second * 26, findsOneWidget]);
+      expect([engine.seeks.last, find.text(en.liveBehind('5:38'))], [minute * 9 + second * 34, findsOneWidget]);
       await press(tester, LogicalKeyboardKey.arrowRight);
       expect([engine.seeks.last, engine.opened.length], [minute * 10 + second * 4, 1]);
 
@@ -511,8 +515,8 @@ void main() {
 
       // Back returns to live on a new stream, and stays on the page.
       await press(tester, LogicalKeyboardKey.escape);
-      expect([engine.opened.length, engine.opened.last, backs], [2, (_live(1002), 0), 0]);
-      expect([find.textContaining('behind live'), find.text(en.liveGuideHint)], [findsNothing, findsOneWidget]);
+      expect([engine.opened.length, engine.opened.last, backs], [2, (_live(1001), 0), 0]);
+      expect([find.textContaining('behind live'), find.text(en.liveEarlierHint)], [findsNothing, findsOneWidget]);
 
       // A step forward that reaches the newest picture is live again; one short of it is a step.
       at(minute, minute + second * 8);
@@ -534,7 +538,7 @@ void main() {
       expect([engine.opened.length, find.text(en.livePauseRanOut), find.textContaining(en.liveFailed)], [4, findsOneWidget, findsNothing]);
       await afterBanner(tester);
       await press(tester, LogicalKeyboardKey.info);
-      expect([find.text(en.liveGuideHint), find.text(en.livePauseRanOut)], [findsOneWidget, findsNothing]);
+      expect([find.text(en.liveEarlierHint), find.text(en.livePauseRanOut)], [findsOneWidget, findsNothing]);
 
       // Behind live, after a failed read the stream is closed: a step is live again.
       at(minute, minute + second * 8);
@@ -542,6 +546,27 @@ void main() {
       engine.now((e) => e.failure = 'HTTP 500');
       await press(tester, LogicalKeyboardKey.arrowLeft);
       expect([engine.opened.length, engine.seeks.length, find.textContaining(en.liveFailed)], [5, 3, findsNothing]);
+    });
+
+    testWidgets('no pause on a channel without an archive: Space, the pause key and a click change nothing, '
+        'and the banner offers no pause', (tester) async {
+      await show(tester, start: 1);
+      engine.now((e) {
+        e.started = true;
+        e.position = const Duration(minutes: 1);
+        e.newest = const Duration(minutes: 1, seconds: 8);
+      });
+      await afterBanner(tester);
+      await press(tester, LogicalKeyboardKey.space);
+      await press(tester, LogicalKeyboardKey.mediaPause);
+      await press(tester, LogicalKeyboardKey.mediaPlayPause);
+      await tester.tapAt(const Offset(480, 100));
+      await tester.pumpAndSettle();
+      expect([engine.paused, engine.opened.length, find.textContaining('behind live')], [isFalse, 1, findsNothing]);
+      expect([find.text(en.liveGuideHint), find.textContaining('Pause')], [findsOneWidget, findsNothing]);
+      // Left and Right still change channel.
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(engine.opened.last, (_live(1003), 0));
     });
 
     testWidgets('a pause on a channel with an archive goes on from the archive: when the part kept ends, on a step out of it '
@@ -591,10 +616,18 @@ void main() {
         [t + minute * 21 + second * 30],
         2,
       ]);
-      // A step back opens the archive at that picture.
+      // A step back inside the part held is a step too.
+      engine.oldest = t + minute * 21;
       await press(tester, LogicalKeyboardKey.arrowLeft);
-      expect([engine.opened.last, engine.stamps.last, engine.opened.length], [(archive('10-27'), 0), (true, t + minute * 21, second * 82), 3]);
-      expect(find.text(en.liveBehind('40:08')), findsOneWidget);
+      expect([engine.seeks.last, engine.opened.length], [t + minute * 21, 2]);
+      // One before it opens the archive at that picture: in the window from 10:26, 112 s in.
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect([engine.opened.last, engine.stamps.last, engine.opened.length], [
+        (archive('10-26'), 0),
+        (true, t + minute * 20 + second * 30, second * 112),
+        3,
+      ]);
+      expect(find.text(en.liveBehind('40:38')), findsOneWidget);
       // So does a step forward past the newest picture the engine holds, which is not live's.
       at(t + minute * 21, t + minute * 21 + second * 20);
       await press(tester, LogicalKeyboardKey.arrowRight);
@@ -650,6 +683,19 @@ void main() {
       engine.now((e) => e.ended = true);
       await tester.pumpAndSettle();
       expect([engine.opened.last, engine.opened.length, find.text(en.livePauseRanOut)], [(_live(1001), 0), 9, findsOneWidget]);
+      // Nor one that plays and ends again before it gets further than the last: so a window cut short is not
+      // asked for again and again.
+      at(t, t + second * 8);
+      await press(tester, LogicalKeyboardKey.space);
+      clock = clock.add(minute * 30);
+      await press(tester, LogicalKeyboardKey.space);
+      engine.now((e) => e.ended = true);
+      await tester.pumpAndSettle();
+      expect(engine.opened.length, 10);
+      at(t + second * 5, t + second * 20);
+      engine.now((e) => e.ended = true);
+      await tester.pumpAndSettle();
+      expect([engine.opened.last, engine.opened.length, find.text(en.livePauseRanOut)], [(_live(1001), 0), 11, findsOneWidget]);
 
       // Without a guide the provider's clock is not known: the end of the part kept is live again.
       await show(tester, now: () => clock);

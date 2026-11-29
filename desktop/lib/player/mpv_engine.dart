@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
@@ -28,6 +29,7 @@ class MpvEngine extends VideoEngine {
     _player.stream.position.listen((_) {
       _gotPosition = _opened;
       if (_sought) _seeking = null;
+      _readHeld();
     });
     _player.stream.duration.listen((_) {
       _gotLength = _opened;
@@ -114,6 +116,7 @@ class MpvEngine extends VideoEngine {
     _url = url;
     _start = from?.at ?? Duration(seconds: startSecs);
     _base = Duration.zero;
+    _oldest = null;
     _gotPosition = _gotLength = _gotNewest = false;
     // Until the engine is on the picture asked for, that picture is the position.
     _seeking = from?.at;
@@ -270,6 +273,29 @@ class MpvEngine extends VideoEngine {
 
   @override
   Duration? get length => _gotLength && _player.state.duration > Duration.zero ? _player.state.duration : null;
+
+  @override
+  Duration? get oldest => _oldest;
+  Duration? _oldest;
+  var _heldAt = DateTime(0);
+
+  /// Reads [oldest] from mpv's cache state, at most once a second: the start of the part held that holds the
+  /// picture.
+  Future<void> _readHeld() async {
+    if (!_opened || DateTime.now().difference(_heldAt) < const Duration(seconds: 1)) return;
+    _heldAt = DateTime.now();
+    final stream = _stream;
+    try {
+      final state = jsonDecode(await _mpv.getProperty('demuxer-cache-state'));
+      final at = _player.state.position.inMicroseconds / 1e6;
+      for (final range in (state as Map)['seekable-ranges'] as List) {
+        final (start, end) = ((range as Map)['start'] as num, range['end'] as num);
+        if (stream == _stream && start <= at && at <= end) _oldest = Duration(microseconds: (start * 1e6).round()) + _base;
+      }
+    } catch (_) {
+      // Not known now: no state yet, or a stream with no cache.
+    }
+  }
 
   // mpv's `demuxer-cache-time`, which the library calls the buffer.
   @override

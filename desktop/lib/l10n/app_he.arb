@@ -107,7 +107,7 @@
   "liveNext": "בהמשך  {time}  {title}",
   "liveEarlier": "תוכניות קודמות",
   "liveEarlierHint": "▲  תוכניות קודמות    ▼  לוח שידורים    ◀ ▶  ערוצים    Enter  רשימת ערוצים    Space  השהיה",
-  "liveGuideHint": "▼  לוח שידורים    ◀ ▶  ערוצים    Enter  רשימת ערוצים    Space  השהיה",
+  "liveGuideHint": "▼  לוח שידורים    ◀ ▶  ערוצים    Enter  רשימת ערוצים",
   "liveGuide": "בהמשך בערוץ",
   "liveGuideFailed": "לא ניתן לטעון את לוח השידורים",
   "liveNoGuide": "אין לוח שידורים לערוץ הזה",

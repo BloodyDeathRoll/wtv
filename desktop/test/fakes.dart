@@ -81,6 +81,8 @@ class FakeEngine extends VideoEngine {
   @override
   Duration? newest;
   @override
+  Duration? oldest;
+  @override
   bool paused = false;
   @override
   bool started = false;
@@ -119,7 +121,7 @@ class FakeEngine extends VideoEngine {
     opened.add((url, startSecs));
     stamps.add((stamped, from?.at, from?.fromStart));
     position = from?.at ?? Duration(seconds: startSecs);
-    length = newest = null;
+    length = newest = oldest = null;
     paused = started = buffering = ended = false;
     failure = null;
     audioTracks = subtitleTracks = const [];
