@@ -56,12 +56,14 @@ import com.wtv.app.WtvApplication
 import com.wtv.app.data.CastMember
 import com.wtv.app.data.Channel
 import com.wtv.app.data.Kind
+import com.wtv.app.data.Role
 import com.wtv.app.data.Title
 import com.wtv.app.ui.browse.isHebrew
 import com.wtv.app.ui.components.ChannelCard
 import com.wtv.app.ui.components.LocalTitleMenu
 import com.wtv.app.ui.components.PersonCard
 import com.wtv.app.ui.components.PosterCard
+import com.wtv.app.ui.person.label
 import com.wtv.app.ui.theme.WtvColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -97,9 +99,9 @@ private class Suggestion(val text: String, val tag: String?, val pick: () -> Uni
 
 /**
  * Text search, in English or Hebrew. The field opens the TV's keyboard; as
- * the user types, suggestions appear under it (actors and titles, or
- * channels), then the results: actors, then title posters, or channel cards
- * on Live TV.
+ * the user types, suggestions appear under it (people and titles, or
+ * channels), then the results: people with their role, then title posters,
+ * or channel cards on Live TV.
  */
 @Composable
 fun SearchScreen(
@@ -142,7 +144,7 @@ fun SearchScreen(
                 Results.Found(q, emptyList(), emptyList(), hits.sortedByDescending { it.name.startsWith(q, ignoreCase = true) })
             } else coroutineScope {
                 val titles = async { catalog.search(q, hebrew, scope.kind) }
-                // Actors are a nicety: without them the titles still show.
+                // People are a nicety: without them the titles still show.
                 val people = async { runCatching { catalog.searchPeople(q, scope.kind) }.getOrDefault(emptyList()) }
                 Results.Found(q, titles.await(), people.await(), emptyList())
             }
@@ -154,13 +156,13 @@ fun SearchScreen(
     }
 
     val shown = results
-    val actorTag = stringResource(R.string.search_actor)
+    val roleTags = Role.entries.associateWith { stringResource(it.label) }
     // The last results' suggestions stay while the next ones load: no jump on every key.
     val suggestions = remember(shown, query.isBlank(), hebrew) {
         val r = shown as? Results.Found
         if (r == null || query.isBlank()) emptyList()
         else (
-            r.people.take(2).map { p -> Suggestion(p.name, actorTag, { onPerson(p) }) } +
+            r.people.take(2).map { p -> Suggestion(p.name, roleTags[p.role], { onPerson(p) }) } +
                 r.titles.map { t -> Suggestion(t.displayName(hebrew), t.year?.toString(), { onOpen(t) }) } +
                 r.channels.mapIndexed { i, c -> Suggestion(c.name, null, { onWatch(r.channels, i) }) }
             ).take(SUGGESTIONS)
@@ -293,7 +295,10 @@ private fun Found(
         if (r.people.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(top = 6.dp, bottom = 12.dp)) {
                 items(r.people, key = { it.personId }) { p ->
-                    PersonCard(imageUrl = p.photo, name = p.name, onClick = { onPerson(p) }, label = p.name, modifier = first(r.people.indexOf(p), topRow = true))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PersonCard(imageUrl = p.photo, name = p.name, onClick = { onPerson(p) }, label = p.name, modifier = first(r.people.indexOf(p), topRow = true))
+                        Text(stringResource(p.role.label), style = MaterialTheme.typography.labelMedium, color = WtvColors.TextSecondary)
+                    }
                 }
             }
         }

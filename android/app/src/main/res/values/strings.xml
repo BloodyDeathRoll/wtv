@@ -143,6 +143,9 @@
     <string name="categories_all_series">All series</string>
     <string name="row_recommended">Recommended for You</string>
     <string name="search_actor">Actor</string>
+    <string name="role_director">Director</string>
+    <string name="role_writer">Writer</string>
+    <string name="role_creator">Creator</string>
     <string name="search_hint_movies">Search movies and actors</string>
     <string name="search_hint_series">Search series and actors</string>
     <string name="search_hint_live">Search channels</string>

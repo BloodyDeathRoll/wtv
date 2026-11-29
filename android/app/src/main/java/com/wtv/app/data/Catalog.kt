@@ -86,8 +86,11 @@ internal fun Sort.order(hebrew: Boolean): String = when (this) {
     Sort.Rating -> "tmdb_rating.desc.nullslast,id"
 }
 
-/** A cast member as the title page shows them. */
-data class CastMember(val personId: Int, val name: String, val character: String?, val profile: String?) {
+/** A person's part in a title, in the order the server breaks a tie between them. */
+enum class Role { Actor, Director, Writer, Creator }
+
+/** A cast member as the title page shows them, or a person Search found: `role` is what they mostly do here. */
+data class CastMember(val personId: Int, val name: String, val character: String?, val profile: String?, val role: Role = Role.Actor) {
     val photo: String? get() = tmdbImage(profile, TmdbSize.Profile)
 }
 
@@ -230,18 +233,21 @@ class Catalog(private val api: Api) {
 
     /**
      * The provider's titles a person is billed in (top 15 billing, from TMDB),
-     * as cards, newest first. Read from the cast side: the person's index makes
-     * it fast, where filtering titles by cast is not.
+     * directed, wrote or created, as cards under each role (see
+     * [personSections]). The cast is read from the cast side: the person's
+     * index makes it fast, where filtering titles by cast is not.
      */
-    suspend fun personTitles(personId: Int): List<Title> {
-        val rows = api.get("title_cast?select=titles($TITLE_COLUMNS,is_primary,available)&person_id=eq.$personId").objects()
-            .mapNotNull { it.optJSONObject("titles") }
-        // Cast is stored for every copy, so the card is normally among the rows.
+    suspend fun personTitles(personId: Int): List<Pair<Role, List<Title>>> = coroutineScope {
+        val cast = async { api.get("title_cast?select=titles($TITLE_COLUMNS,is_primary,available)&person_id=eq.$personId").objects() }
+        val crew = async { api.get(crewPath(personId)).objects() }
+        val rows = cast.await().mapNotNull { r -> r.optJSONObject("titles")?.let { it to setOf(Role.Actor) } } +
+            crew.await().mapNotNull { r -> r.optJSONObject("titles")?.let { it to crewRoles(r, personId) } }
+        // Cast and crew are stored for every copy, so the card is normally among the rows.
         // A copy whose card is not (its enrichment still pending) is resolved to it.
-        val missing = cardsMissingFor(rows)
+        val missing = cardsMissingFor(rows.map { it.first })
         val cards = if (missing.isEmpty()) emptyList()
         else api.get("titles?select=$TITLE_COLUMNS,is_primary,available&id=in.(${missing.joinToString(",")})").objects()
-        return personCards(rows + cards)
+        personSections(rows, cards)
     }
 
     /**
@@ -258,11 +264,16 @@ class Catalog(private val api: Api) {
         }
     }
 
-    /** Actors whose name contains `query` and who are in an available title (of `kind`): the best known first. */
+    /**
+     * Actors, directors, writers and creators whose name contains `query` and
+     * who have an available title (of `kind`): the best known first.
+     */
     suspend fun searchPeople(query: String, kind: Kind? = null): List<CastMember> {
         val q = query.trim()
         if (q.length < 2) return emptyList()
-        return api.get(peopleSearchPath(q, kind)).objects().map { CastMember(it.getInt("tmdb_id"), it.getString("name"), null, it.text("profile")) }
+        return api.get(peopleSearchPath(q, kind)).objects().map {
+            CastMember(it.getInt("tmdb_id"), it.getString("name"), null, it.text("profile"), roleOf(it.text("role")))
+        }
     }
 
     /** Billed cast of a title, in order. */
@@ -459,6 +470,41 @@ internal fun personCards(rows: List<JSONObject>): List<Title> =
         .distinctBy { it.id }
         .sortedWith(compareByDescending<Title> { it.year ?: Int.MIN_VALUE }.thenBy { it.id })
 
+/** The server's name of a role; an app older than a new role shows it as an actor. */
+internal fun roleOf(db: String?): Role = Role.entries.firstOrNull { it.name.equals(db, ignoreCase = true) } ?: Role.Actor
+
+/** The crew rows a person is in, each with its title: `cs` is PostgREST's "contains". */
+internal fun crewPath(personId: Int): String {
+    val or = "(directors.cs.{$personId},writers.cs.{$personId},creators.cs.{$personId})"
+    return "title_crew?select=directors,writers,creators,titles($TITLE_COLUMNS,is_primary,available)" +
+        "&or=${java.net.URLEncoder.encode(or, "UTF-8")}"
+}
+
+/** The roles a person has in a crew row. */
+internal fun crewRoles(row: JSONObject, personId: Int): Set<Role> =
+    listOf("directors" to Role.Director, "writers" to Role.Writer, "creators" to Role.Creator)
+        .filter { (list, _) -> row.getJSONArray(list).let { ids -> (0 until ids.length()).any { ids.getInt(it) == personId } } }
+        .map { it.second }
+        .toSet()
+
+/**
+ * A person's cards under each role they have in them, the role with the most
+ * cards first (the role Search tags them with). `rows` are their title rows
+ * with the roles in each, and `cards` the cards of copies fetched apart: a
+ * copy's roles count for its card. Cards as [personCards] orders them.
+ */
+internal fun personSections(rows: List<Pair<JSONObject, Set<Role>>>, cards: List<JSONObject>): List<Pair<Role, List<Title>>> {
+    val roles = mutableMapOf<Long, MutableSet<Role>>()
+    for ((t, r) in rows) {
+        val card = if (t.optBoolean("is_primary")) t.getLong("id") else if (t.isNull("group_id")) continue else t.getLong("group_id")
+        roles.getOrPut(card) { mutableSetOf() } += r
+    }
+    val all = personCards(rows.map { it.first } + cards)
+    return Role.entries.map { role -> role to all.filter { role in roles[it.id].orEmpty() } }
+        .filter { it.second.isNotEmpty() }
+        .sortedByDescending { it.second.size }
+}
+
 /**
  * Cards whose names start with (`prefix`) or contain `query`, over the three
  * names. The value is quoted for PostgREST's `or=(…)` syntax (commas,
@@ -482,7 +528,7 @@ internal fun searchPath(query: String, hebrew: Boolean, prefix: Boolean, kind: K
 
 internal const val SEARCH_LIMIT = 60
 
-/** The actors search, the query URL-encoded. */
+/** The people search, the query URL-encoded. */
 internal fun peopleSearchPath(query: String, kind: Kind?): String =
     "rpc/search_people?p_query=" + java.net.URLEncoder.encode(query, "UTF-8").replace("+", "%20") + (kind?.let { "&p_kind=${it.db}" } ?: "")
 

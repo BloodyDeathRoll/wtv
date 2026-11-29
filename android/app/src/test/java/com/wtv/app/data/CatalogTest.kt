@@ -1,5 +1,6 @@
 package com.wtv.app.data
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -79,6 +80,32 @@ class CatalogTest {
     @Test fun `a copy whose card is missing is resolved to its card`() {
         fun t(id: Int, primary: Boolean, group: Int?) = row("is_primary" to primary, "group_id" to group, "available" to true).put("id", id)
         assertEquals(setOf(9L), cardsMissingFor(listOf(t(1, true, 1), t(2, false, 1), t(3, false, 9), t(4, false, null))))
+    }
+
+    @Test fun `a person's cards are grouped by role, the role with the most cards first`() {
+        fun t(id: Int, primary: Boolean = true, group: Int? = null) =
+            row("year" to 2000 + id, "is_primary" to primary, "group_id" to group, "available" to true).put("id", id)
+        val rows = listOf(
+            t(1) to setOf(Role.Actor),
+            // Directed and written: under both headings.
+            t(2) to setOf(Role.Director, Role.Writer),
+            t(3) to setOf(Role.Director),
+            // A copy: its role goes to its card, which is fetched apart.
+            t(4, primary = false, group = 9) to setOf(Role.Director),
+            // Acted in and directed: the two rows are one card.
+            t(1) to setOf(Role.Director),
+        )
+        val sections = personSections(rows, cards = listOf(t(9)))
+        assertEquals(listOf(Role.Director to listOf(9L, 3L, 2L, 1L), Role.Actor to listOf(1L), Role.Writer to listOf(2L)), sections.map { (role, cards) -> role to cards.map { it.id } })
+    }
+
+    @Test fun `a crew row gives the roles of one person, and the server's role names are read`() {
+        val crew = JSONObject().put("directors", JSONArray(listOf(5, 7))).put("writers", JSONArray(listOf(7))).put("creators", JSONArray())
+        assertEquals(setOf(Role.Director, Role.Writer), crewRoles(crew, 7))
+        assertEquals(setOf(Role.Director), crewRoles(crew, 5))
+        assertEquals(emptySet<Role>(), crewRoles(crew, 57))
+        assertEquals(listOf(Role.Actor, Role.Director, Role.Writer, Role.Creator, Role.Actor, Role.Actor), listOf("actor", "director", "writer", "creator", "producer", null).map(::roleOf))
+        assertEquals("(directors.cs.{7},writers.cs.{7},creators.cs.{7})", decodedOr(crewPath(7)))
     }
 
     private fun decodedOr(path: String) = java.net.URLDecoder.decode(path.substringAfter("&or=").substringBefore("&"), "UTF-8")
