@@ -167,13 +167,43 @@ On 2026-11-29, with mpv 0.41 and, where a line says so, in the app window.
 
 ### Not measured
 
-P7-1 measures these for Media3, before any TV app code is written:
+### Measured with Media3 (P7-1)
 
-- The paused picture's timestamp, as Media3 gives it.
-- Steps back and forward in a timeshift stream that has no end and no known
-  length. Catch-up today steps in a file of known length.
-- How long Media3 holds a paused live stream, and what the provider does to a
-  connection nobody reads.
+On 2026-11-29, on the TV streamer (GO710FR, Android TV 14), with Media3
+1.11.1 as the app builds it, outside the app's screens. Channel 17734, one
+run each.
+
+- **The paused picture's timestamp.** Media3 counts positions from the
+  stream's first picture. Given a TS extractor with a timestamp adjuster of
+  its own, the app can read the stream's own timestamp: the position less the
+  adjuster's offset. With `TimestampAdjuster.MODE_NO_OFFSET` the positions are
+  the timestamps themselves, as live gives them.
+- **How long Media3 holds a paused live stream:** 50 s, its default buffer
+  limit (`DefaultLoadControl`); then it stops reading. After a pause of
+  3 minutes, play went on from the paused picture: the provider had not closed
+  the unread connection.
+- **The archive as a stream with no end** (a plain request) cannot be stepped
+  in: Media3 takes it as live and not seekable, a seek does nothing, and it
+  plays from the window's start.
+- **The archive as a file** (asked with `Range: bytes=0-`): Media3 knows its
+  length (from the window's start to the request) and can seek in it.
+  - With positions from the stream's start, a seek to the paused picture's
+    timestamp, less the archive's first one, landed 0.000 s off, 2.7 s after
+    the request.
+  - Steps of 30 s back and forward and 60 s forward each landed where asked,
+    in 1.2 to 3.7 s. A step back past the window's start stopped at it.
+  - Play went on past the length known at the open: 7 s past it when the test
+    stopped, still playing. How long it goes on is not measured.
+  - With raw timestamps (`MODE_NO_OFFSET`) the seeks and the length did not
+    agree, so the archive keeps positions from its start.
+- **The TV remote** (GOTV RCU, key map `Vendor_0525_Product_0001.kl`) has no
+  play or pause key: the D-pad, OK, Back, Home, volume, channel up and down,
+  and the numbers. So O1: a pause is OK held.
+
+What this settles for the TV app: a pause holds 50 s in Media3, as a minute
+did in mpv's memory; past that, channels with an archive play on from it as a
+file asked with a range, found by the timestamp as above. A longer hold in
+memory, and a pause on channels without an archive, are Phase 8.
 
 For mpv, D5-1 measured its disk cache (below). Still not measured: what
 happens when the disk is full, a pause of the full hour, and a timeshift
@@ -226,7 +256,7 @@ On 2026-11-29, with mpv 0.41 outside the app, then in the app window.
 
 | # | Point | Decide by |
 |---|---|---|
-| O1 | The pause key on the TV. The remote's play/pause key is used if the remote has one. The remote's keys are not checked yet: the TV streamer could not be reached on 2026-11-29, and P7-1 checks them. On live, OK opens the channel list today, so a remote without that key needs another way | P7-2 |
+| O1 | Decided on 2026-11-29: the TV remote has no play or pause key (P7-1), so on live a short OK opens the channel list as today, and OK held for about a second pauses. Behind live a short OK plays and pauses, as in catch-up | Settled |
 | O2 | Decided on 2026-11-29: a pause on a channel without an archive lasts up to an hour (2.2 to 2.6 GB on disk on the channels measured), and then the picture plays on by itself. A full disk is not measured yet | Settled |
 | O3 | Decided on 2026-11-29: no pause on channels without an archive until the pause is kept on disk. mpv in the desktop app held 62 s of a paused stream in memory, too short to be of use. Desktop: kept on disk since D5-2. TV: Phase 8 | Settled |
 
@@ -240,7 +270,7 @@ app's are D4-1 to D5-3 in `docs/PLAN-DESKTOP.md`.
 
 | Id | Work package |
 |---|---|
-| P7-1 | Proof, with throwaway code on the TV. It measures the list under Not measured for Media3 and checks the TV remote's keys (O1). The results go into section 2 |
+| P7-1 | Proof, with throwaway code on the TV. It measures for Media3 what D4-1 measured for mpv, and checks the TV remote's keys (O1). Done on 2026-11-29: see Measured with Media3 (P7-1) |
 | P7-2 | Pause on live channels with an archive; none on the others (O3). The pause key, the banner while paused and while behind live, Back to live, and the return to live with a message when the kept part runs out |
 | P7-3 | Long pause on archive channels. The timeshift stream from the paused picture, exact by timestamp; steps back and forward; a step forward past the newest picture returns to live. A channel change and the app going to the background follow the catch-up rules |
 | P7-4 | Release: the TV build on the Play internal test track |
