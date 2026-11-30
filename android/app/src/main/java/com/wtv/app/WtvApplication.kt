@@ -35,7 +35,7 @@ class WtvApplication : Application() {
     val wtw by lazy { Session(this, http, "wtw_session", BuildConfig.WTW_SUPABASE_URL, BuildConfig.WTW_SUPABASE_KEY, anonymous = false, settingNames = "WTW_SUPABASE_URL, WTW_SUPABASE_ANON_KEY") }
     val google by lazy { GoogleSignIn(http) }
     val localDb by lazy { LocalDb(this) }
-    val playlists by lazy { Playlists(localDb, http) { ProviderLogin.load(this) } }
+    val playlists by lazy { Playlists(localDb, http) { null } }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     /** Where the catalog comes from (G1-8). Changed by [switchTo]; the screens are rebuilt after it. */
@@ -48,7 +48,7 @@ class WtvApplication : Application() {
         get() {
             if (!sourceRead) {
                 sourceRead = true
-                source = playlists.source()
+                source = readSource()
                 startSync()
             }
             return built?.takeIf { it.first == source }?.second ?: build(source).also { built = source to it }
@@ -62,7 +62,7 @@ class WtvApplication : Application() {
      * The WTW account in use, if any: connected, and not on a playlist the user added (G1-10), where the app is the
      * plain player and shows nothing that needs WTW.
      */
-    val wtwEmail: String? get() = if (source.also { catalog } is Source.Local) null else wtw.email
+    val wtwEmail: String? get() = if (BuildConfig.PUBLIC || source.also { catalog } is Source.Local) null else wtw.email
 
     /** Ratings (Love / Like / Dislike) and the Recommended sort: today's mode only (G1-10). */
     val ranks: Boolean get() = source.also { catalog } !is Source.Local
@@ -77,9 +77,12 @@ class WtvApplication : Application() {
     /** Reads the source chosen in [playlists] again; the caller rebuilds the screens (Activity.recreate). */
     fun switchTo() {
         sourceRead = true
-        source = playlists.source()
+        source = readSource()
         startSync()
     }
+
+    /** WTV always reads our server's catalog; the public player only the playlists the user added. */
+    private fun readSource(): Source = if (BuildConfig.PUBLIC) playlists.source() else Source.Server
 
     private fun build(source: Source): Catalog = when (source) {
         is Source.Local -> {

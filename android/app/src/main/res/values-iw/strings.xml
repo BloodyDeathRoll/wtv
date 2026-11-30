@@ -165,7 +165,6 @@
     <string name="playlist_adding">קורא את הפלייליסט… זה יכול לקחת דקה</string>
     <string name="playlist_failed">לא ניתן להוסיף: %1$s</string>
     <string name="setting_playlists">פלייליסטים</string>
-    <string name="playlist_wtv">הקטלוג של WTV</string>
     <string name="delete_playlist">מחיקת הפלייליסט</string>
     <string name="delete_playlist_confirm">למחוק אותו ואת היסטוריית הצפייה שלו?</string>
     <string name="setting_categories">קטגוריות</string>

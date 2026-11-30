@@ -123,9 +123,12 @@ fun SettingsScreen(firstFocus: FocusRequester, providerFirst: Boolean = false, o
             }
         }
         Spacer(Modifier.height(32.dp))
-        PlaylistsSection(onAddPlaylist)
-        Spacer(Modifier.height(32.dp))
-        AccountSection()
+        // WTV has no playlists; the public player has no sign-in and no WTW.
+        if (BuildConfig.PUBLIC) {
+            PlaylistsSection(onAddPlaylist)
+        } else {
+            AccountSection()
+        }
         Spacer(Modifier.height(32.dp))
         CategoriesSection()
         LiveSection()
