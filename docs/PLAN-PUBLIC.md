@@ -36,8 +36,8 @@ Terms and rules:
 | Part | Goal 1 | Goal 2 adds |
 |---|---|---|
 | TV app | A local database, filled straight from the user's provider, with the TMDB data of each title beside it. `data/Catalog.kt` is the one read path the screens use; it gets a local implementation with the same methods | WTW scores stored next to the local catalog |
-| Server | A match function: title names, years and the provider's TMDB ids in, TMDB data out, from a shared cache. No sign-in | Ranking by TMDB key |
-| Scheduled sync | Unchanged, for today's mode only | Retired in G2-7 |
+| Server | A match function: title names, years and the provider's TMDB ids in, TMDB data out, from a shared cache. No sign-in | Ranking, Viewers also liked and ratings by TMDB key |
+| Scheduled sync | Unchanged, for today's mode only | Retired in G2-5 |
 
 Rules that carry over from WTV:
 
@@ -64,8 +64,10 @@ in issue #89).
   hold them; G1-5 measures it. Until a title's match arrives, it shows the
   provider's text and images.
 - The match function needs no sign-in, only the app's public key, so anyone
-  with that key can call it. A limit on titles per call and the shared cache
-  bound what it costs.
+  with that key can call it. G1-4 bounds its cost with a limit on titles per
+  call, a limit on calls per address, and the shared cache.
+- The titles a TV sends name its playlist's library, though never its login.
+  The privacy policy of G1-12 says so.
 - Matching by name and year is less exact than a provider's TMDB id. When the
   provider gives the id, it is used.
 - English category names work only for name patterns the app recognises.
@@ -89,15 +91,15 @@ milestone.
 | G1-1 | Local database on the TV: playlists, categories, titles, episodes, channels, each title's TMDB data, and the user's data. Platform SQLite, no new library |
 | G1-2 | Xtream client on the TV: a Kotlin port of `server/src/xtream.ts`. Lists refresh when the app opens and every few hours; movie details and episodes load when a title opens |
 | G1-3 | `Catalog` reads the local database: rows, grids, sorts, search, HD/4K copies, live groups. The screens stay as they are |
-| G1-4 | Match function on the server: title names, years and provider TMDB ids in, never logins; TMDB data out (English and Hebrew text, images, genres, cast, crew), from a shared cache. It stores nothing per user (was G2-1) |
-| G1-5 | The TV applies the matches in background batches and stores them in the local database. Cast, person pages, genres and search by cast and crew work as today (was G2-2) |
+| G1-4 | Match function on the server: title names, years and provider TMDB ids in, never logins; TMDB data out (English and Hebrew text, images, genres, cast, crew), from a shared cache. It stores nothing per user, and limits titles per call and calls per address (was G2-1) |
+| G1-5 | The TV applies the matches in background batches and stores them in the local database. Cast, person pages, genres and search by cast and crew work as today. The app is usable while matching runs: Home, the grids and playback work on the provider's text from the first refresh (was G2-2) |
 | G1-6 | User data on the device: resume, Continue watching, watchlist, favourites, hidden channels and groups, the radio switch |
 | G1-7 | M3U playlists: parse, and sort entries into movies, series and channels. A link that carries an Xtream login is used as an Xtream account, and stored encrypted like one |
 | G1-8 | First run and Settings: an "Add playlist" screen, the saved playlists, a per-category hide. The app opens with no sign-in |
 | G1-9 | No single-provider rules in the local path: no Hebrew category table, no Israel-specific live groups, no Turkish Series skip, and live output in a format the account allows. The server keeps these rules for today's mode until G2-5 |
 | G1-10 | Hide what needs WTW: Home picks, Recommended sort, % match, Viewers also liked, Love / Like / Dislike. Cast, person pages and genres stay |
 | G1-11 | Release on the Play internal test track |
-| G1-12 | Play Store public listing for TV: store listing, TV banner, privacy policy, review (issue #41, left out of P6-4) |
+| G1-12 | Play Store public listing for TV: store listing, TV banner, privacy policy (it names what the match function receives), review (issue #41, left out of P6-4) |
 
 The ids were renumbered on 2026-11-30, when O1 moved the match function into
 Goal 1; each issue's title carries its current id.
