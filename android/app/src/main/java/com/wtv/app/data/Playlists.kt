@@ -4,6 +4,7 @@ import com.wtv.app.player.ProviderLogin
 import com.wtv.app.player.ProviderLogin.Companion.json
 import com.wtv.app.player.serverBase
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -122,8 +123,15 @@ class Playlists(private val db: LocalDb, private val http: OkHttpClient, private
         if (refreshDue(withContext(Dispatchers.IO) { db.refreshedAt(source.id) }, now)) {
             if (xtream != null) {
                 // The formats an account allows can change: read with each refresh. The screens take it on the next start.
-                val account = xtream.signIn()
-                withContext(Dispatchers.IO) { db.setSetting(liveExtKey(source.id), account.liveExt) }
+                // A side detail: a failed sign-in keeps the stored format and never stops the refresh.
+                val account = try {
+                    xtream.signIn()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                if (account != null) withContext(Dispatchers.IO) { db.setSetting(liveExtKey(source.id), account.liveExt) }
                 refreshPlaylist(db, source.id, xtream)
             } else {
                 val m3u = sortM3u(parseM3u(download(source.link!!)))

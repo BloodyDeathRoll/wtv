@@ -135,6 +135,8 @@ fun LivePlayerScreen(
 ) {
     /** A channel's live stream: an M3U channel's own address, else made from the login. */
     fun liveUrl(c: Channel): String = c.url ?: streamUrl(login!!, StreamKind.Live, c.extId, liveExt)
+    // The recording reads MPEG-TS only: an Xtream stream in `ts`; an M3U address unless it is HLS.
+    fun recordable(c: Channel): Boolean = c.url?.let { !it.substringBefore('?').endsWith(".m3u8") } ?: (liveExt == "ts")
     require(channels.isNotEmpty()) { "A live page needs at least one channel" }
     val context = LocalContext.current
     // The channels Left and Right move through: the group watched from, or all of them after a number jump outside it.
@@ -503,7 +505,7 @@ fun LivePlayerScreen(
     // And its timestamps known: the time behind and the archive go by them.
     // Without an archive, the device needs room for the recording, and a stream it can record (a `ts` one, not HLS).
     fun canPause() = catchup == null && !behind && player.playbackState == Player.STATE_READY && clockOf.offsetUs != null &&
-        (channel.archiveDays > 0 || (!liveUrl(channel).substringBefore('?').endsWith(".m3u8") && context.cacheDir.usableSpace >= LiveRecording.NEEDED_BYTES))
+        (channel.archiveDays > 0 || (recordable(channel) && context.cacheDir.usableSpace >= LiveRecording.NEEDED_BYTES))
 
     // Pause and play: catch-up, and live on a channel that keeps an archive. A live channel that has not
     // started has no picture to pause on.
