@@ -59,10 +59,16 @@ in issue #89).
 
 ### Known costs
 
-- The first run of a new playlist fills in TMDB details for every title. It is
-  estimated at 10–15 minutes for about 20,000 titles when the cache does not
-  hold them; G1-5 measures it. Until a title's match arrives, it shows the
-  provider's text and images.
+- The first run of a new playlist fills in TMDB details for every title.
+  Measured by G1-5 on the streamer, 2026-11-30, 23,000 titles: 53 minutes when
+  the server's cache held none of them (2 provider reads at a time), 29 minutes
+  when it held them (4 at a time). Most of it is reading each series' seasons
+  from the provider, one call per series (7,162 here): the match function finds
+  a series by its seasons. 83% of titles matched (87% of movies, 76% of series).
+  Until a title's match arrives, it shows the provider's text and images; Home
+  reads in 10–20 ms meanwhile.
+- The TMDB data takes room on the TV: the file grew from 23 to 80 MB, mostly
+  cast and crew (326,000 credits, 139,000 people).
 - The match function needs no sign-in, only the app's public key, so anyone
   with that key can call it. G1-4 bounds its cost with a limit on titles per
   call, a limit on calls per address, and the shared cache.
