@@ -1,8 +1,12 @@
 # WTV-public — plan
 
 WTV-public turns WTV into a general IPTV player: the user adds their own
-Xtream account or M3U link, and WTW becomes an optional layer on top. It is the
-same app in the same repository. `docs/PLAN.md` describes WTV as built, with
+Xtream account or M3U link, and WTW becomes an optional layer on top. It is a
+separate app, built from the same code in the same repository (decided
+2026-11-30): **WTV** (`com.wtv.app`, Gradle flavor `wtv`) stays one provider
+through our server, with WTW and no playlists; **WTV Player**
+(`com.wtv.player`, flavor `player`) has only the playlists the user adds, with
+no sign-in and no WTW. `docs/PLAN.md` describes WTV as built, with
 one provider that our server syncs.
 
 Status lives in GitHub Issues and the WTV-public project board. This file holds
@@ -25,11 +29,11 @@ Terms and rules:
 - A **playlist** is an Xtream login or an M3U link. Several can be saved; one
   is active.
 - WTW is opt-in. Without it the app is the Goal 1 player.
-- Today's mode, where our server syncs one provider, stays selectable in the
-  app until G2-4. Current testers lose nothing in between.
+- Today's mode, where our server syncs one provider, is the WTV app. WTV
+  Player never shows it, and WTV never shows playlists.
 - The look, the player and Live TV stay as they are.
-- Google sign-in stays in Settings and stays optional. Goal 1 does not use it;
-  today's mode and Goal 2 do.
+- Google sign-in is in WTV's Settings only. WTV Player has none until
+  Goal 2.
 
 ## 2. Architecture
 

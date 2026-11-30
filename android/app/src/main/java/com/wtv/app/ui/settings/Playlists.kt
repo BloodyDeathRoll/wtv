@@ -134,7 +134,6 @@ internal fun PlaylistsSection(onAdd: () -> Unit) {
     val app = context.applicationContext as WtvApplication
     val saved = remember { app.playlists.list() }
     val source = app.source
-    val legacy = remember { ProviderLogin.load(context)?.isComplete == true }
     var confirmDelete by remember { mutableStateOf(false) }
 
     fun switch(id: Long?) {
@@ -145,19 +144,12 @@ internal fun PlaylistsSection(onAdd: () -> Unit) {
 
     Text(stringResource(R.string.setting_playlists), style = MaterialTheme.typography.titleMedium, color = WtvColors.TextPrimary)
     Spacer(Modifier.height(12.dp))
-    if (saved.isNotEmpty() || legacy) {
+    if (saved.isNotEmpty()) {
         Sideways {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(end = 48.dp)) {
                 items(saved, key = { it.id }) { p ->
                     val active = (source as? Source.Local)?.id == p.id
                     ChoiceChip(selected = active, onClick = { if (!active) switch(p.id) }) { Text(p.name) }
-                }
-                if (legacy) {
-                    item(key = "server") {
-                        ChoiceChip(selected = source == Source.Server, onClick = { if (source != Source.Server) switch(null) }) {
-                            Text(stringResource(R.string.playlist_wtv))
-                        }
-                    }
                 }
             }
         }

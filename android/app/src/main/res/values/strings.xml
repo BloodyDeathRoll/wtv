@@ -166,7 +166,6 @@
     <string name="playlist_adding">Reading the playlist… this can take a minute</string>
     <string name="playlist_failed">Could not add it: %1$s</string>
     <string name="setting_playlists">Playlists</string>
-    <string name="playlist_wtv">WTV catalog</string>
     <string name="delete_playlist">Delete playlist</string>
     <string name="delete_playlist_confirm">Delete it and its watch history?</string>
     <string name="setting_categories">Categories</string>
