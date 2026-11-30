@@ -233,7 +233,7 @@ private class HomeLabels(val topPicks: String, val newForYou: String, val watchA
  * ranking was made. A nicety: on failure or timeout Home keeps what it shows.
  */
 private suspend fun refreshRanking(app: WtvApplication): Boolean {
-    if (app.wtw.email == null) return false
+    if (app.wtwEmail == null) return false
     return withTimeoutOrNull(RANKING_WAIT_MS) {
         try {
             app.catalog.refreshRanking(app.wtw.token())
