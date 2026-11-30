@@ -1,7 +1,6 @@
 package com.wtv.app.data
 
 import com.wtv.app.player.ProviderLogin
-import java.net.URI
 import java.net.URLDecoder
 
 /**
@@ -29,13 +28,16 @@ fun parseM3u(text: String): List<M3uEntry> {
         when {
             line.startsWith("#EXTINF", ignoreCase = true) -> info = line
             // Only an address is an entry: stray text is not a channel.
-            line.isEmpty() || line.startsWith("#") || !line.contains("://") -> Unit
+            line.isEmpty() || line.startsWith("#") -> Unit
+            // Stray text is not an entry, and the name before it is not the next address's.
+            !line.contains("://") -> info = null
             else -> {
                 // The attributes are before the name: a name with `group-title="…"` in it changes nothing.
                 val attrs = info?.let { attributes(it.substring(0, titleStart(it) ?: it.length)) }.orEmpty()
                 // The name is after the first comma outside quotes.
                 val name = info?.let(::titleOf)?.takeIf { it.isNotBlank() } ?: attrs["tvg-name"] ?: line.substringAfterLast('/')
-                out += M3uEntry(name.trim(), line, attrs["group-title"]?.trim()?.ifEmpty { null }, attrs["tvg-logo"]?.ifEmpty { null }, attrs["tvg-id"]?.ifEmpty { null })
+                // shortcut: Kodi-style player hints after `|` (User-Agent=…) are dropped; keep them if a provider needs them.
+                out += M3uEntry(name.trim(), line.substringBefore('|').trim(), attrs["group-title"]?.trim()?.ifEmpty { null }, attrs["tvg-logo"]?.ifEmpty { null }, attrs["tvg-id"]?.ifEmpty { null })
                 info = null
             }
         }
@@ -64,21 +66,22 @@ private fun titleStart(info: String): Int? {
  * which gives far more (details, episodes, catch-up). Null for any other link.
  */
 fun xtreamLoginOf(link: String): ProviderLogin? {
-    val uri = runCatching { URI(link.trim()) }.getOrNull() ?: return null
-    if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host == null) return null
-    val path = uri.rawPath.orEmpty()
-    if (!path.endsWith("/get.php", ignoreCase = true)) return null
-    val query = uri.rawQuery.orEmpty().split('&').mapNotNull { p ->
+    // By pattern, as [hostAndPath]: an underscore in the host or a space in the query must not hide the account.
+    val m = LOGIN_LINK.find(link.trim()) ?: return null
+    val (scheme, host, path, query) = m.destructured
+    if (scheme.lowercase() !in setOf("http", "https") || !path.endsWith("/get.php", ignoreCase = true)) return null
+    val params = query.split('&').mapNotNull { p ->
         p.split('=', limit = 2).takeIf { it.size == 2 }?.let { (k, v) ->
             // Panels send passwords raw: a `+` is a plus, not a space.
-            k.lowercase() to URLDecoder.decode(v.replace("+", "%2B"), "UTF-8")
+            k.lowercase() to runCatching { URLDecoder.decode(v.replace("+", "%2B"), "UTF-8") }.getOrDefault(v)
         }
     }.toMap()
-    val user = query["username"]?.takeIf { it.isNotBlank() } ?: return null
-    val password = query["password"]?.takeIf { it.isNotEmpty() } ?: return null
-    val port = if (uri.port == -1) "" else ":${uri.port}"
-    return ProviderLogin("${uri.scheme}://${uri.host}$port${path.dropLast("/get.php".length)}", user, password)
+    val user = params["username"]?.takeIf { it.isNotBlank() } ?: return null
+    val password = params["password"]?.takeIf { it.isNotEmpty() } ?: return null
+    return ProviderLogin("${scheme.lowercase()}://$host${path.dropLast("/get.php".length)}", user, password)
 }
+
+private val LOGIN_LINK = Regex("""^([A-Za-z][A-Za-z0-9+.-]*)://(?:[^@/?#]*@)?([^/?#]+)([^?#]*)\??([^#]*)""")
 
 /** A series episode's name: "Show S01E02", "Show S1 E2", "Show - S01E02 - Title". */
 private val EPISODE = Regex("""^(.*?)[\s._-]*\bS(\d{1,3})\s*E(\d{1,4})\b""", RegexOption.IGNORE_CASE)
@@ -153,6 +156,8 @@ fun sortM3u(entries: List<M3uEntry>): M3uPlaylist {
             }
             else -> {
                 val id = stableId(entryKey(e.url))
+                // A repeated address is the same channel, at its first place.
+                if (id in channels) continue
                 channels[id] = ProviderChannel(id, e.name, num = channels.size + 1, logoUrl = e.logo, epgChannelId = e.tvgId, categoryIds = category(CategoryKind.Live, e.group), url = e.url)
             }
         }

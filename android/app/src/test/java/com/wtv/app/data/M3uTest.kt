@@ -70,6 +70,8 @@ class M3uTest {
     @Test fun aByteOrderMarkStrayTextAndANameWithAttributesInItChangeNothing() {
         val entries = parseM3u("\uFEFF#EXTM3U\nnot an address\n#EXTINF:-1 group-title=\"G\",Foo group-title=\"X\"\nhttp://a/1.ts\n")
         assertEquals(listOf("Foo group-title=\"X\"" to "G"), entries.map { it.name to it.group })
+        // Stray text clears the name before it.
+        assertEquals(listOf("2.ts"), parseM3u("#EXTINF:-1,Old\nstray\nhttp://a/2.ts\n").map { it.name })
     }
 
     @Test fun anIdOutlivesANewPasswordOrTokenAndTheSameAddressIsOneEntry() {
@@ -81,6 +83,9 @@ class M3uTest {
         assertNotEquals(entryKey("http://a_1.example/live/u/p/7.ts"), entryKey("http://a_2.example/live/u/p/7.ts"))
         val odd = sortM3u(parseM3u("#EXTINF:-1,My film\nhttp://h_x.example/movie/u/p/9.mkv|Referer=x\n#EXTINF:-1,Spaced\nhttp://h.example/files/My Film.mp4\n"))
         assertEquals(listOf(Kind.Movie, Kind.Movie), odd.titles.map { it.kind })
+        assertEquals("http://h_x.example/movie/u/p/9.mkv", odd.titles.first().url)
+        val channels = sortM3u(parseM3u("#EXTINF:-1,A\nhttp://a/1.ts\n#EXTINF:-1,B\nhttp://a/2.ts\n#EXTINF:-1,A\nhttp://a/1.ts\n")).channels
+        assertEquals(listOf("A" to 1, "B" to 2), channels.map { it.name to it.num })
         val twice = sortM3u(parseM3u("#EXTINF:-1,A\nhttp://a/x.mkv\n#EXTINF:-1,A again\nhttp://a/x.mkv\n#EXTINF:-1,No year\nhttp://a/y.mp4\n"))
         assertEquals(2, twice.titles.size)
         assertNull(twice.titles.single { it.name == "No year" }.year)
@@ -94,6 +99,7 @@ class M3uTest {
         // A path before get.php is kept.
         assertEquals("https://tv.example/panel", xtreamLoginOf("https://tv.example/panel/get.php?username=me&password=x")?.server)
         assertEquals("a+b", xtreamLoginOf("http://tv.example/get.php?username=me&password=a+b")?.password)
+        assertEquals(ProviderLogin("http://my_host.example:80", "me", "x"), xtreamLoginOf("http://my_host.example:80/get.php?username=me&password=x&type=m3u plus"))
         assertNull(xtreamLoginOf("http://tv.example/playlist.m3u"))
         assertNull(xtreamLoginOf("http://tv.example/get.php?username=me"))
         assertNull(xtreamLoginOf("ftp://tv.example/get.php?username=me&password=x"))
