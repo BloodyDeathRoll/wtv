@@ -243,28 +243,33 @@ class _SearchScreenState extends State<SearchScreen> {
                       final below = showSuggestions ? _firstSuggestion : _firstResult;
                       if (below.context != null) below.requestFocus();
                     },
-                    child: TextField(
-                      controller: _text,
-                      focusNode: widget.field,
-                      style: fieldStyle,
-                      cursorColor: WtvColors.textPrimary,
-                      textInputAction: TextInputAction.search,
-                      // Back in the field the text is typed on, as on the TV: not replaced.
-                      selectAllOnFocus: false,
-                      // Enter keeps the focus in the field unless there are results to move to.
-                      onEditingComplete: () {},
-                      onSubmitted: (_) => _submit(),
-                      // A click on the page's background leaves the focus where it is.
-                      onTapOutside: (_) {},
-                      decoration: fieldDecoration(
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                        hint: switch (widget.scope) {
-                          SearchScope.all => l.searchHint,
-                          SearchScope.movies => l.searchHintMovies,
-                          SearchScope.series => l.searchHintSeries,
-                          SearchScope.live => l.searchHintLive,
-                        },
-                        hintStyle: fieldStyle.copyWith(color: WtvColors.textMuted),
+                    child: ListenableBuilder(
+                      listenable: _text,
+                      builder: (context, _) => TextField(
+                        controller: _text,
+                        // As on the TV: the direction of the text typed, so an English query starts at the left.
+                        textDirection: contentDirection(_text.text),
+                        focusNode: widget.field,
+                        style: fieldStyle,
+                        cursorColor: WtvColors.textPrimary,
+                        textInputAction: TextInputAction.search,
+                        // Back in the field the text is typed on, as on the TV: not replaced.
+                        selectAllOnFocus: false,
+                        // Enter keeps the focus in the field unless there are results to move to.
+                        onEditingComplete: () {},
+                        onSubmitted: (_) => _submit(),
+                        // A click on the page's background leaves the focus where it is.
+                        onTapOutside: (_) {},
+                        decoration: fieldDecoration(
+                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                          hint: switch (widget.scope) {
+                            SearchScope.all => l.searchHint,
+                            SearchScope.movies => l.searchHintMovies,
+                            SearchScope.series => l.searchHintSeries,
+                            SearchScope.live => l.searchHintLive,
+                          },
+                          hintStyle: fieldStyle.copyWith(color: WtvColors.textMuted),
+                        ),
                       ),
                     ),
                   ),

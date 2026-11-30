@@ -8,6 +8,7 @@ import '../../data/provider_login.dart';
 import '../../data/session.dart';
 import '../../l10n/app_localizations.dart';
 import '../../services.dart';
+import '../components/badges.dart';
 import '../components/buttons.dart';
 import '../components/chips.dart';
 import '../components/fields.dart';
@@ -624,25 +625,29 @@ class _SettingField extends StatelessWidget {
           width: 420,
           child: FieldKeys(
             controller: controller,
-            child: TextField(
-              controller: controller,
-              focusNode: focusNode,
-              obscureText: secret,
-              autocorrect: false,
-              enableSuggestions: false,
-              // An address, a name, a password: read left to right in Hebrew too.
-              textDirection: TextDirection.ltr,
-              style: text.bodyLarge!.copyWith(color: WtvColors.textPrimary),
-              cursorColor: WtvColors.textPrimary,
-              textInputAction: TextInputAction.next,
-              // Back in a field the text is typed on, not replaced.
-              selectAllOnFocus: false,
-              onChanged: onChanged,
-              onEditingComplete: () {},
-              onSubmitted: (_) => Actions.invoke(context, const DirectionalFocusIntent(TraversalDirection.down)),
-              // A click on the page's background leaves the focus where it is.
-              onTapOutside: (_) {},
-              decoration: fieldDecoration(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8)),
+            child: ListenableBuilder(
+              listenable: controller,
+              builder: (context, _) => TextField(
+                controller: controller,
+                focusNode: focusNode,
+                obscureText: secret,
+                autocorrect: false,
+                enableSuggestions: false,
+                // As on the TV: the direction of the text typed; an empty field, one of digits or a hidden password
+                // takes the layout's.
+                textDirection: secret ? null : contentDirection(controller.text),
+                style: text.bodyLarge!.copyWith(color: WtvColors.textPrimary),
+                cursorColor: WtvColors.textPrimary,
+                textInputAction: TextInputAction.next,
+                // Back in a field the text is typed on, not replaced.
+                selectAllOnFocus: false,
+                onChanged: onChanged,
+                onEditingComplete: () {},
+                onSubmitted: (_) => Actions.invoke(context, const DirectionalFocusIntent(TraversalDirection.down)),
+                // A click on the page's background leaves the focus where it is.
+                onTapOutside: (_) {},
+                decoration: fieldDecoration(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8)),
+              ),
             ),
           ),
         ),

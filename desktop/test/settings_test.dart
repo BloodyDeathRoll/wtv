@@ -132,7 +132,15 @@ void main() {
   testWidgets('the provider login: all three fields, kept in the keyring, closed behind Edit once saved', (tester) async {
     await startApp(tester, rest: database);
     await openSettings(tester);
+    // As on the TV: a field takes the direction of its text; empty, the layout's.
+    TextDirection? direction(String label) => tester.widget<TextField>(field(label)).textDirection;
+    expect(direction(en.providerServer), isNull);
+    await tester.enterText(field(en.providerServer), 'שרת');
+    await tester.pump();
+    expect(direction(en.providerServer), TextDirection.rtl);
     await tester.enterText(field(en.providerServer), ' tv.example.com ');
+    await tester.pump();
+    expect(direction(en.providerServer), TextDirection.ltr);
     // Enter goes on to the next field.
     await next(tester);
     expect(inField(tester, en.providerUser), isTrue);
@@ -146,6 +154,8 @@ void main() {
     await tester.pump();
     expect(find.text(en.providerIncomplete), findsNothing);
     expect(tester.widget<TextField>(field(en.providerPassword)).obscureText, isTrue);
+    // A hidden password takes the layout's direction, as on the TV.
+    expect(direction(en.providerPassword), isNull);
     await click(tester, find.text(en.save));
 
     // Server and user name are trimmed, the password is kept as typed.
