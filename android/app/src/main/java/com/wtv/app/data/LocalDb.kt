@@ -164,7 +164,8 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
         val known = db.rawQuery("SELECT kind, ext_id, id FROM title WHERE playlist_id = ?", arrayOf(playlistId.toString())).use { c ->
             HashMap<Pair<String, Long>, Long>().apply { while (c.moveToNext()) put(c.getString(0) to c.getLong(1), c.getLong(2)) }
         }
-        // What a title's details added (G1-2: `setMovieInfo`) stays when the list has nothing for it.
+        // What a title's details added (G1-2: `setMovieInfo`) stays when the list has nothing for it. So a value the
+        // provider removes from both is kept here: an old backdrop or TMDB id outlives it.
         val kept = setOf("backdrop_url", "runtime_min", "provider_tmdb_id")
         val update = db.compileStatement(
             "UPDATE title SET ${columns.joinToString { if (it in kept) "$it = COALESCE(?, $it)" else "$it = ?" }} WHERE id = ?",

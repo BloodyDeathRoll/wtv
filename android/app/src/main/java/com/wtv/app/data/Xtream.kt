@@ -5,7 +5,10 @@ import android.util.JsonToken
 import com.wtv.app.player.ProviderLogin
 import com.wtv.app.player.serverBase
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -59,19 +62,26 @@ class Xtream(http: OkHttpClient, private val login: ProviderLogin) {
     private suspend fun <T> call(action: String?, vararg params: Pair<String, String>, read: (Reader) -> T): T = withContext(Dispatchers.IO) {
         val what = action ?: "sign-in"
         val url = apiUrl(login, action, *params)
+        val call = http.newCall(Request.Builder().url(url).build())
+        // A cancelled refresh frees its connection now, not at the timeout: an account has few (3 here).
+        val cancel = coroutineContext.job.invokeOnCompletion { if (it != null) call.cancel() }
         val response = try {
-            http.newCall(Request.Builder().url(url).build()).execute()
+            call.execute()
         } catch (e: IOException) {
+            cancel.dispose()
+            ensureActive()
             // OkHttp's message can hold the URL: only the kind of failure is kept.
             throw XtreamException("$what: request failed (${e.javaClass.simpleName})")
         }
-        response.use {
+        try { response.use {
             if (!it.isSuccessful) throw XtreamException("$what: HTTP ${it.code}")
             try {
                 read(it.body!!.charStream())
             } catch (e: XtreamException) {
                 throw e
             } catch (e: android.util.MalformedJsonException) {
+                throw XtreamException("$what: the answer is not JSON")
+            } catch (e: java.io.EOFException) {
                 throw XtreamException("$what: the answer is not JSON")
             } catch (e: IOException) {
                 throw XtreamException("$what: request failed (${e.javaClass.simpleName})")
@@ -80,6 +90,8 @@ class Xtream(http: OkHttpClient, private val login: ProviderLogin) {
             } catch (e: org.json.JSONException) {
                 throw XtreamException("$what: the answer is not JSON")
             }
+        } } finally {
+            cancel.dispose()
         }
     }
 
@@ -133,8 +145,10 @@ internal fun apiUrl(login: ProviderLogin, action: String?, vararg params: Pair<S
  */
 internal fun <T> readRows(reader: Reader, what: String, emptyIfNotAList: Boolean = false, map: (JSONObject) -> T?): List<T> {
     val json = JsonReader(reader).apply { isLenient = true }
-    if (json.peek() != JsonToken.BEGIN_ARRAY) {
-        if (emptyIfNotAList) return emptyList()
+    val first = json.peek()
+    if (first != JsonToken.BEGIN_ARRAY) {
+        // `{}`, `null` or `false`; anything else (an HTML page, a word) is an error, so it cannot empty the list.
+        if (emptyIfNotAList && first in listOf(JsonToken.BEGIN_OBJECT, JsonToken.NULL, JsonToken.BOOLEAN)) return emptyList()
         throw XtreamException("$what: expected a list")
     }
     json.beginArray()
@@ -181,7 +195,15 @@ private val DECIMAL = Regex("""^-?\d+(\.\d+)?$""")
 
 private fun int(v: Any?): Int? = num(v)?.takeIf { it >= Int.MIN_VALUE && it <= Int.MAX_VALUE }?.toInt()
 
-private fun long(v: Any?): Long? = num(v)?.toLong()
+/** Ids: whole numbers only, read exactly (a Double would round ids above 2^53). */
+private fun long(v: Any?): Long? = when (v) {
+    is Int, is Long -> (v as Number).toLong()
+    is String -> v.trim().takeIf { INTEGER.matches(it) }?.toLongOrNull() ?: num(v)?.takeIf { it == Math.floor(it) && kotlin.math.abs(it) < 9.0E15 }?.toLong()
+    is Number -> v.toDouble().takeIf { it == Math.floor(it) && kotlin.math.abs(it) < 9.0E15 }?.toLong()
+    else -> null
+}
+
+private val INTEGER = Regex("""^-?\d+$""")
 
 /** A whole number above zero, else null. The provider writes "unknown" as 0. */
 private fun positive(v: Any?): Long? = long(v)?.takeIf { it > 0 }

@@ -45,5 +45,7 @@ class XtreamReaderTest {
         for (body in listOf("{}", "null", "false", "[]")) {
             assertEquals(body, emptyList<Any>(), readRows(StringReader(body), "channels", emptyIfNotAList = true, map = ::toMovie))
         }
+        // A page that is not JSON at all is an error, so it cannot empty the channels.
+        assertThrows(XtreamException::class.java) { readRows(StringReader("<html>blocked</html>"), "channels", emptyIfNotAList = true, map = ::toMovie) }
     }
 }

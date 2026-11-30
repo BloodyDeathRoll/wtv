@@ -65,6 +65,9 @@ class XtreamTest {
         assertEquals(12L, toMovie(o("stream_id" to "12", "name" to "x"))!!.extId)
         assertNull(toMovie(o("stream_id" to "0x10", "name" to "x")))
         assertNull(toMovie(o("stream_id" to "1e3", "name" to "x")))
+        // Exact above 2^53, and nothing past a Long.
+        assertEquals(9007199254740993L, toMovie(o("stream_id" to "9007199254740993", "name" to "x"))!!.extId)
+        assertNull(toMovie(o("stream_id" to "99999999999999999999", "name" to "x")))
     }
 
     @Test fun aSeriesRowHasItsBackdropListAndLastChange() {
