@@ -39,7 +39,8 @@ class Xtream(http: OkHttpClient, private val login: ProviderLogin) {
     suspend fun signIn(): Account = call(null) { r ->
         val user = readValue(r).let { it as? JSONObject }?.optJSONObject("user_info") ?: JSONObject()
         if (user.opt("status") != "Active") throw XtreamException("sign-in: the account is not active")
-        Account(int(user.opt("max_connections")), positive(user.opt("exp_date"))?.times(1000))
+        val formats = (user.opt("allowed_output_formats") as? JSONArray)?.let { a -> (0 until a.length()).mapNotNull { text(a.opt(it)) } }.orEmpty()
+        Account(int(user.opt("max_connections")), positive(user.opt("exp_date"))?.times(1000), liveExt(formats))
     }
 
     // Some panels answer an empty category or channel list with `{}`, `null` or `false`: read as empty. The title lists
@@ -96,7 +97,8 @@ class Xtream(http: OkHttpClient, private val login: ProviderLogin) {
         }
     }
 
-    data class Account(val maxConnections: Int?, val expiresAt: Long?)
+    /** `liveExt`: the live stream format to ask for, of those the account allows ([liveExt]). */
+    data class Account(val maxConnections: Int?, val expiresAt: Long?, val liveExt: String = "ts")
 
     companion object {
         const val LIST_TIMEOUT_SECS = 180L
@@ -353,6 +355,16 @@ internal fun toSeriesInfo(body: Any?): SeriesInfo {
 
 /** How often the lists are read again while the app runs (plan: "every few hours"). */
 const val REFRESH_EVERY_MS = 4 * 60 * 60 * 1000L
+
+/**
+ * The live format to ask for (G1-9): `ts` when the account allows it (or says nothing), else `m3u8`, else the first it
+ * names. Some accounts allow only HLS.
+ */
+internal fun liveExt(allowed: List<String>): String = when {
+    allowed.isEmpty() || "ts" in allowed -> "ts"
+    "m3u8" in allowed -> "m3u8"
+    else -> allowed.first()
+}
 
 /** A playlist never read, or read [REFRESH_EVERY_MS] ago or more, is read again. */
 fun refreshDue(refreshedAt: Long?, now: Long): Boolean = refreshedAt == null || now - refreshedAt >= REFRESH_EVERY_MS
