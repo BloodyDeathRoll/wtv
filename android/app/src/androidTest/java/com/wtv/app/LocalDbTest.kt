@@ -78,6 +78,31 @@ class LocalDbTest {
     }
 
     @Test
+    fun theUsersDataOutlivesATitleThatLeavesAndAKeptChannelKeepsItsId() {
+        val p = local.addPlaylist(PlaylistKind.Xtream, "Home", "sealed")
+        val one = ProviderTitle(Kind.Movie, 1, "One")
+        val ch = ProviderChannel(5, "Ch 5", categoryIds = listOf(10))
+        local.refresh(p, listOf(news), listOf(one), listOf(ch, ProviderChannel(6, "Ch 6")))
+        val channelId = longs("SELECT id FROM channel WHERE ext_id = 5").single()
+        db.execSQL("INSERT INTO progress VALUES (?, 'movie', 1, 0, 0, 600, 6000, 0)", arrayOf(p))
+        db.execSQL("INSERT INTO watchlist VALUES (?, 'movie', 1, 0)", arrayOf(p))
+        db.execSQL("INSERT INTO favorite_channel VALUES (?, 6)", arrayOf(p))
+
+        local.refresh(p, listOf(news), emptyList(), listOf(ch.copy(name = "Ch 5 HD")))
+        assertEquals(0L, longs("SELECT COUNT(*) FROM title").single())
+        assertEquals(listOf(600L), longs("SELECT position_secs FROM progress"))
+        assertEquals(1L, longs("SELECT COUNT(*) FROM watchlist").single())
+        assertEquals("a favourite channel that left stays a favourite", 1L, longs("SELECT COUNT(*) FROM favorite_channel").single())
+        assertEquals(listOf(channelId), longs("SELECT id FROM channel"))
+        assertEquals(listOf("Ch 5 HD"), strings("SELECT name FROM channel"))
+        assertEquals(listOf("News"), strings("SELECT c.name FROM channel_category cc JOIN category c ON c.id = cc.category_id"))
+
+        // Back in the list: the same progress is there for it.
+        local.refresh(p, listOf(news), listOf(one), listOf(ch))
+        assertEquals(listOf(600L), longs("SELECT g.position_secs FROM title t JOIN progress g ON g.playlist_id = t.playlist_id AND g.kind = t.kind AND g.title_ext_id = t.ext_id"))
+    }
+
+    @Test
     fun aTitleListedTwiceIsOneRowInBothCategories() {
         val p = local.addPlaylist(PlaylistKind.Xtream, "Home", "sealed")
         local.refresh(

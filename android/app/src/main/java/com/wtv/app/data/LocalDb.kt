@@ -30,7 +30,7 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
     // shortcut: version 1 only; a later version adds its migration here.
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
 
-    /** Adds a playlist. `login` is the provider login sealed by the keystore, never in clear. */
+    /** Adds a playlist. `login` is the provider login sealed by the keystore, never in clear: nothing here checks it. */
     fun addPlaylist(kind: PlaylistKind, name: String, login: String, now: Long = System.currentTimeMillis()): Long =
         writableDatabase.insertOrThrow(
             "playlist",
@@ -50,7 +50,9 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
 
     /**
      * Writes a playlist's lists as the provider gave them now, in one transaction. Rows the provider still lists keep
-     * their local id; rows it no longer lists go, with their links and episodes. TMDB matches of a kept title stay.
+     * their local id; rows it no longer lists go, with their links and episodes. TMDB matches of a kept title stay; a
+     * title that leaves loses its match (the shared TMDB rows stay) and is matched again if it comes back. The user's
+     * data stays either way: it is keyed by the provider's ids.
      */
     fun refresh(
         playlistId: Long,
@@ -64,10 +66,14 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
         try {
             val run = db.longQuery("SELECT refresh_run + 1 FROM playlist WHERE id = ?", playlistId)
                 ?: error("no playlist $playlistId")
-            val categoryIds = upsertCategories(db, playlistId, categories, run)
+            upsertCategories(db, playlistId, categories, run)
+            db.execSQL("DELETE FROM category WHERE playlist_id = ? AND refresh_run <> ?", arrayOf(playlistId, run))
+            val categoryIds = db.rawQuery("SELECT kind, ext_id, id FROM category WHERE playlist_id = ?", arrayOf(playlistId.toString())).use { c ->
+                buildMap { while (c.moveToNext()) put(c.getString(0) to c.getLong(1), c.getLong(2)) }
+            }
             upsertTitles(db, playlistId, titles, categoryIds, run)
             upsertChannels(db, playlistId, channels, categoryIds, run)
-            for (table in listOf("category", "title", "channel")) {
+            for (table in listOf("title", "channel")) {
                 db.execSQL("DELETE FROM $table WHERE playlist_id = ? AND refresh_run <> ?", arrayOf(playlistId, run))
             }
             db.execSQL("UPDATE playlist SET refresh_run = ?, refreshed_at = ? WHERE id = ?", arrayOf(run, now, playlistId))
@@ -117,7 +123,7 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
         }
     }
 
-    private fun upsertCategories(db: SQLiteDatabase, playlistId: Long, categories: List<ProviderCategory>, run: Long): Map<Pair<String, Long>, Long> {
+    private fun upsertCategories(db: SQLiteDatabase, playlistId: Long, categories: List<ProviderCategory>, run: Long) {
         val update = db.compileStatement(
             "UPDATE category SET name = ?, position = ?, refresh_run = ? WHERE playlist_id = ? AND kind = ? AND ext_id = ?",
         )
@@ -135,9 +141,6 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
                 s.bindLong(6, c.extId)
             }
             if (update.executeUpdateDelete() == 0) insert.executeInsert()
-        }
-        return db.rawQuery("SELECT kind, ext_id, id FROM category WHERE playlist_id = ?", arrayOf(playlistId.toString())).use { c ->
-            buildMap { while (c.moveToNext()) put(c.getString(0) to c.getLong(1), c.getLong(2)) }
         }
     }
 
@@ -228,7 +231,7 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
                 id.simpleQueryForLong()
             }
             for (ext in ch.categoryIds) {
-                val categoryId = categoryIds["live" to ext] ?: continue
+                val categoryId = categoryIds[CategoryKind.Live.db to ext] ?: continue
                 link.bindLong(1, channelId)
                 link.bindLong(2, categoryId)
                 link.executeInsert()
@@ -349,7 +352,7 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
                 PRIMARY KEY (kind, tmdb_id)
             )""",
             """CREATE TABLE tmdb_genre (
-                kind TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('movie', 'series')),
                 id INTEGER NOT NULL,
                 name_en TEXT NOT NULL,
                 name_he TEXT,
@@ -373,7 +376,7 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
             )""",
             // Cast (role 'actor', in billing order) and crew of a TMDB title.
             """CREATE TABLE credit (
-                kind TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('movie', 'series')),
                 tmdb_id INTEGER NOT NULL,
                 person_id INTEGER NOT NULL REFERENCES person,
                 role TEXT NOT NULL CHECK (role IN ('actor', 'director', 'writer', 'creator')),
@@ -385,7 +388,7 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
             // The user's data, by the provider's ids. A movie's progress has season and episode 0.
             """CREATE TABLE progress (
                 playlist_id INTEGER NOT NULL REFERENCES playlist ON DELETE CASCADE,
-                kind TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('movie', 'series')),
                 title_ext_id INTEGER NOT NULL,
                 season INTEGER NOT NULL,
                 episode INTEGER NOT NULL,
@@ -397,7 +400,7 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
             "CREATE INDEX progress_newest ON progress (playlist_id, updated_at)",
             """CREATE TABLE watchlist (
                 playlist_id INTEGER NOT NULL REFERENCES playlist ON DELETE CASCADE,
-                kind TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('movie', 'series')),
                 title_ext_id INTEGER NOT NULL,
                 added_at INTEGER NOT NULL,
                 PRIMARY KEY (playlist_id, kind, title_ext_id)
@@ -415,11 +418,12 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
             // A hidden live group, or with kind 'movie' or 'series' a hidden category (G1-8).
             """CREATE TABLE hidden_category (
                 playlist_id INTEGER NOT NULL REFERENCES playlist ON DELETE CASCADE,
-                kind TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('movie', 'series', 'live')),
                 category_ext_id INTEGER NOT NULL,
                 PRIMARY KEY (playlist_id, kind, category_ext_id)
             )""",
-            // App-wide choices: the active playlist, the radio switch.
+            // App-wide choices: the active playlist, the radio switch. An active playlist that was deleted is the
+            // caller's to replace (G1-8).
             """CREATE TABLE setting (
                 key TEXT PRIMARY KEY,
                 value TEXT
