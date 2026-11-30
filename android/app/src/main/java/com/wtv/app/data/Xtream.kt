@@ -84,6 +84,7 @@ class Xtream(http: OkHttpClient, private val login: ProviderLogin) {
             } catch (e: java.io.EOFException) {
                 throw XtreamException("$what: the answer is not JSON")
             } catch (e: IOException) {
+                ensureActive()
                 throw XtreamException("$what: request failed (${e.javaClass.simpleName})")
             } catch (e: IllegalStateException) {
                 throw XtreamException("$what: the answer is not JSON")
@@ -145,10 +146,9 @@ internal fun apiUrl(login: ProviderLogin, action: String?, vararg params: Pair<S
  */
 internal fun <T> readRows(reader: Reader, what: String, emptyIfNotAList: Boolean = false, map: (JSONObject) -> T?): List<T> {
     val json = JsonReader(reader).apply { isLenient = true }
-    val first = json.peek()
-    if (first != JsonToken.BEGIN_ARRAY) {
-        // `{}`, `null` or `false`; anything else (an HTML page, a word) is an error, so it cannot empty the list.
-        if (emptyIfNotAList && first in listOf(JsonToken.BEGIN_OBJECT, JsonToken.NULL, JsonToken.BOOLEAN)) return emptyList()
+    if (json.peek() != JsonToken.BEGIN_ARRAY) {
+        // `{}`, `null` or `false` only; anything else (an error object, an HTML page) is an error, so it cannot empty the list.
+        if (emptyIfNotAList && emptyAnswer(json)) return emptyList()
         throw XtreamException("$what: expected a list")
     }
     json.beginArray()
@@ -159,6 +159,13 @@ internal fun <T> readRows(reader: Reader, what: String, emptyIfNotAList: Boolean
     }
     json.endArray()
     return out
+}
+
+private fun emptyAnswer(json: JsonReader): Boolean = when (json.peek()) {
+    JsonToken.NULL -> true
+    JsonToken.BOOLEAN -> !json.nextBoolean()
+    JsonToken.BEGIN_OBJECT -> json.run { beginObject(); !hasNext() }
+    else -> false
 }
 
 internal fun readValue(reader: Reader): Any? = readValue(JsonReader(reader).apply { isLenient = true })
