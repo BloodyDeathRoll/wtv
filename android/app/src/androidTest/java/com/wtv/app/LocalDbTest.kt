@@ -6,6 +6,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.wtv.app.data.CategoryKind
 import com.wtv.app.data.Kind
 import com.wtv.app.data.LocalDb
+import com.wtv.app.data.MovieInfo
 import com.wtv.app.data.PlaylistKind
 import com.wtv.app.data.ProviderCategory
 import com.wtv.app.data.ProviderChannel
@@ -100,6 +101,22 @@ class LocalDbTest {
         // Back in the list: the same progress is there for it.
         local.refresh(p, listOf(news), listOf(one), listOf(ch))
         assertEquals(listOf(600L), longs("SELECT g.position_secs FROM title t JOIN progress g ON g.playlist_id = t.playlist_id AND g.kind = t.kind AND g.title_ext_id = t.ext_id"))
+    }
+
+    @Test
+    fun aMoviesDetailsFillWhatTheListLeftEmptyAndARefreshKeepsThem() {
+        val p = local.addPlaylist(PlaylistKind.Xtream, "Home", "sealed")
+        local.refresh(p, emptyList(), listOf(ProviderTitle(Kind.Movie, 1, "One", runtimeMin = 90)), emptyList())
+        val one = longs("SELECT id FROM title").single()
+        local.setMovieInfo(one, MovieInfo(tmdbId = 550, durationSecs = 5940, backdropUrl = "https://img/b.jpg"))
+        assertEquals("the list's runtime is kept", listOf(90L), longs("SELECT runtime_min FROM title"))
+        assertEquals(listOf(550L), longs("SELECT provider_tmdb_id FROM title"))
+
+        local.refresh(p, emptyList(), listOf(ProviderTitle(Kind.Movie, 1, "One", runtimeMin = 91)), emptyList())
+        assertEquals(listOf(550L), longs("SELECT provider_tmdb_id FROM title"))
+        assertEquals(listOf("https://img/b.jpg"), strings("SELECT backdrop_url FROM title"))
+        assertEquals(listOf(91L), longs("SELECT runtime_min FROM title"))
+        assertTrue(local.refreshedAt(p) != null)
     }
 
     @Test
