@@ -91,8 +91,8 @@ in `docs/PLAN-DESKTOP.md`.
 
 ## 5. Effect on the other plans
 
-- **WTV-public** (`docs/PLAN-PUBLIC.md`). G2-1 returns TMDB data for a title
-  and G2-2 stores its cast on the TV. The crew goes the same way.
+- **WTV-public** (`docs/PLAN-PUBLIC.md`). G1-4 returns TMDB data for a title
+  and G1-5 stores its cast on the TV. The crew goes the same way.
 - **WTV-desktop** (`docs/PLAN-DESKTOP.md`). It gets Phase 6. Its earlier work
   packages do not change.
 

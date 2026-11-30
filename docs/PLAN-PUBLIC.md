@@ -14,9 +14,11 @@ otherwise.
 Two goals, in order:
 
 - **Goal 1 — plain IPTV player.** It works with any Xtream account or M3U
-  link. No server and no sign-in. It shows the provider's own text and images.
-- **Goal 2 — the same, with WTW.** After Google sign-in the app adds TMDB text
-  and images, cast, and the WTW recommendations WTV has today.
+  link, with no sign-in, and looks and works like today's WTV: titles get TMDB
+  text and images, genres and cast (O1, decided 2026-11-30). Where no match is
+  found, the provider's own text and images are shown.
+- **Goal 2 — the same, with WTW.** After Google sign-in the app adds the WTW
+  recommendations WTV has today.
 
 Terms and rules:
 
@@ -24,7 +26,7 @@ Terms and rules:
   is active.
 - WTW is opt-in. Without it the app is the Goal 1 player.
 - Today's mode, where our server syncs one provider, stays selectable in the
-  app until G2-6. Current testers lose nothing in between.
+  app until G2-4. Current testers lose nothing in between.
 - The look, the player and Live TV stay as they are.
 - Google sign-in stays in Settings and stays optional. Goal 1 does not use it;
   today's mode and Goal 2 do.
@@ -33,15 +35,23 @@ Terms and rules:
 
 | Part | Goal 1 | Goal 2 adds |
 |---|---|---|
-| TV app | A local database, filled straight from the user's provider. `data/Catalog.kt` is the one read path the screens use; it gets a local implementation with the same methods | TMDB data and WTW scores stored next to the local catalog |
-| Server | Nothing | A match function (title names and years in, TMDB data out, shared cache) and ranking by TMDB key |
-| Scheduled sync | Unchanged, for today's mode only | Retired in G2-7 |
+| TV app | A local database, filled straight from the user's provider, with the TMDB data of each title beside it. `data/Catalog.kt` is the one read path the screens use; it gets a local implementation with the same methods | WTW scores stored next to the local catalog |
+| Server | A match function: title names, years and the provider's TMDB ids in, TMDB data out, from a shared cache. No sign-in | Ranking, Viewers also liked and ratings by TMDB key |
+| Scheduled sync | Unchanged, for today's mode only | Retired in G2-5 |
 
 Rules that carry over from WTV:
 
 - Provider logins stay on the device, encrypted. The server never receives
-  them.
+  them, and the match function stores nothing per user.
 - WTW is read-only (`docs/PLAN.md`, section 2).
+
+Why the match function, decided 2026-11-30 (O1): the look of today's WTV rests
+on TMDB posters, backdrops, English and Hebrew text and cast. The server's
+matching (`server/src/details.ts`, `enrich.ts`) is already tested against real
+provider names, the TMDB key stays on the server, and a shared cache matches
+each title once for all users. Rejected: the TV calling TMDB itself. The key
+would be inside the app, the matching would need a Kotlin port, and every new
+user's first run would fetch about 20,000 titles from TMDB.
 
 Rejected: our server syncs every user's provider. It would store users'
 provider passwords, and a catalog copy of about 20 MB per user (the estimate
@@ -49,8 +59,15 @@ in issue #89).
 
 ### Known costs
 
-- The first run of a new playlist in Goal 2 fills in TMDB details for every
-  title. Estimated at 10–15 minutes for about 20,000 titles; G2-2 measures it.
+- The first run of a new playlist fills in TMDB details for every title. It is
+  estimated at 10–15 minutes for about 20,000 titles when the cache does not
+  hold them; G1-5 measures it. Until a title's match arrives, it shows the
+  provider's text and images.
+- The match function needs no sign-in, only the app's public key, so anyone
+  with that key can call it. G1-4 bounds its cost with a limit on titles per
+  call, a limit on calls per address, and the shared cache.
+- The titles a TV sends name its playlist's library, though never its login.
+  The privacy policy of G1-12 says so.
 - Matching by name and year is less exact than a provider's TMDB id. When the
   provider gives the id, it is used.
 - English category names work only for name patterns the app recognises.
@@ -59,8 +76,8 @@ in issue #89).
 
 | # | Point | Decide by |
 |---|---|---|
-| O1 | TMDB text and images in Goal 1 or Goal 2. Planned in Goal 2, so that Goal 1 needs no server. Moving them up gives the plain player English names, backdrops and cast, and changes the local database and G1-8 | G1-1 |
-| O2 | Programme guide for M3U playlists (XMLTV). Not in Goal 1: M3U channels have no now-and-next until it is added | G1-5 |
+| O1 | TMDB text and images in Goal 1 or Goal 2. **Decided 2026-11-30: Goal 1**, through our server's match function (section 2) | Done |
+| O2 | Programme guide for M3U playlists (XMLTV). Not in Goal 1: M3U channels have no now-and-next until it is added | G1-7 |
 
 ## 4. Work packages
 
@@ -71,28 +88,31 @@ milestone.
 
 | Id | Work package |
 |---|---|
-| G1-1 | Local database on the TV: playlists, categories, titles, episodes, channels, and the user's data. Platform SQLite, no new library |
+| G1-1 | Local database on the TV: playlists, categories, titles, episodes, channels, each title's TMDB data, and the user's data. Platform SQLite, no new library |
 | G1-2 | Xtream client on the TV: a Kotlin port of `server/src/xtream.ts`. Lists refresh when the app opens and every few hours; movie details and episodes load when a title opens |
 | G1-3 | `Catalog` reads the local database: rows, grids, sorts, search, HD/4K copies, live groups. The screens stay as they are |
-| G1-4 | User data on the device: resume, Continue watching, watchlist, favourites, hidden channels and groups, the radio switch |
-| G1-5 | M3U playlists: parse, and sort entries into movies, series and channels. A link that carries an Xtream login is used as an Xtream account, and stored encrypted like one |
-| G1-6 | First run and Settings: an "Add playlist" screen, the saved playlists, a per-category hide. The app opens with no sign-in |
-| G1-7 | No single-provider rules in the local path: no Hebrew category table, no Israel-specific live groups, no Turkish Series skip, and live output in a format the account allows. The server keeps these rules for today's mode until G2-7 |
-| G1-8 | Hide what needs WTW or TMDB: Home picks, Recommended sort, % match, Viewers also liked, cast and person pages, genres, Love / Like / Dislike |
-| G1-9 | Release on the Play internal test track |
-| G1-10 | Play Store public listing for TV: store listing, TV banner, privacy policy, review (issue #41, left out of P6-4) |
+| G1-4 | Match function on the server: title names, years and provider TMDB ids in, never logins; TMDB data out (English and Hebrew text, images, genres, cast, crew), from a shared cache. It stores nothing per user, and limits titles per call and calls per address (was G2-1) |
+| G1-5 | The TV applies the matches in background batches and stores them in the local database. Cast, person pages, genres and search by cast and crew work as today. The app is usable while matching runs: Home, the grids and playback work on the provider's text from the first refresh (was G2-2) |
+| G1-6 | User data on the device: resume, Continue watching, watchlist, favourites, hidden channels and groups, the radio switch |
+| G1-7 | M3U playlists: parse, and sort entries into movies, series and channels. A link that carries an Xtream login is used as an Xtream account, and stored encrypted like one |
+| G1-8 | First run and Settings: an "Add playlist" screen, the saved playlists, a per-category hide. The app opens with no sign-in |
+| G1-9 | No single-provider rules in the local path: no Hebrew category table, no Israel-specific live groups, no Turkish Series skip, and live output in a format the account allows. The server keeps these rules for today's mode until G2-5 |
+| G1-10 | Hide what needs WTW: Home picks, Recommended sort, % match, Viewers also liked, Love / Like / Dislike. Cast, person pages and genres stay |
+| G1-11 | Release on the Play internal test track |
+| G1-12 | Play Store public listing for TV: store listing, TV banner, privacy policy (it names what the match function receives), review (issue #41, left out of P6-4) |
+
+The ids were renumbered on 2026-11-30, when O1 moved the match function into
+Goal 1; each issue's title carries its current id.
 
 ### Goal 2 — WTW on top
 
 | Id | Work package |
 |---|---|
-| G2-1 | Match function on the server: title names, years and provider TMDB ids in, never logins; TMDB data out, from a shared cache. It stores nothing per user |
-| G2-2 | The TV applies the matches in background batches: English and Hebrew text, images, genres, cast. Cast, person pages and genres return |
-| G2-3 | Ranking by TMDB key: `rank` and `wtw-scores` take keys sent by the TV, and the TV stores the scores. Recommended sort, Home picks and % match return |
-| G2-4 | Viewers also liked and Watch again, by TMDB key |
-| G2-5 | Ratings on the server by TMDB key, because the ranking reads them |
-| G2-6 | Move current testers' data (progress, watchlist, ratings, favourites, hidden channels) to the new keys; then remove today's server-backed mode from the app |
-| G2-7 | Retire the 4-hourly sync and the server's copy of the catalog; keep the TMDB cache. This deletes data: the issue lists what goes, and it runs only on Shahar's explicit go-ahead, and not while the desktop app still reads that copy (`docs/PLAN-DESKTOP.md`, section 5) |
+| G2-1 | Ranking by TMDB key: `rank` and `wtw-scores` take keys sent by the TV, and the TV stores the scores. Recommended sort, Home picks and % match return |
+| G2-2 | Viewers also liked and Watch again, by TMDB key |
+| G2-3 | Ratings on the server by TMDB key, because the ranking reads them |
+| G2-4 | Move current testers' data (progress, watchlist, ratings, favourites, hidden channels) to the new keys; then remove today's server-backed mode from the app |
+| G2-5 | Retire the 4-hourly sync and the server's copy of the catalog; keep the TMDB cache. This deletes data: the issue lists what goes, and it runs only on Shahar's explicit go-ahead, and not while the desktop app still reads that copy (`docs/PLAN-DESKTOP.md`, section 5) |
 
 ## 5. Later
 
