@@ -1,0 +1,139 @@
+package com.wtv.app
+
+import android.database.sqlite.SQLiteDatabase
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.wtv.app.data.CategoryKind
+import com.wtv.app.data.Kind
+import com.wtv.app.data.LocalDb
+import com.wtv.app.data.PlaylistKind
+import com.wtv.app.data.ProviderCategory
+import com.wtv.app.data.ProviderChannel
+import com.wtv.app.data.ProviderEpisode
+import com.wtv.app.data.ProviderTitle
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** The TV's own database (G1-1), in memory, on Android's own SQLite. */
+@RunWith(AndroidJUnit4::class)
+class LocalDbTest {
+    private val local = LocalDb(InstrumentationRegistry.getInstrumentation().targetContext, name = null)
+    private val db: SQLiteDatabase get() = local.writableDatabase
+
+    @After fun close() = local.close()
+
+    private fun longs(sql: String, vararg args: Any): List<Long> =
+        db.rawQuery(sql, args.map { it.toString() }.toTypedArray()).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+
+    private fun strings(sql: String, vararg args: Any): List<String?> =
+        db.rawQuery(sql, args.map { it.toString() }.toTypedArray()).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+
+    private val drama = ProviderCategory(CategoryKind.Movie, 10, "Drama", 0)
+    private val comedy = ProviderCategory(CategoryKind.Movie, 11, "Comedy", 1)
+    private val news = ProviderCategory(CategoryKind.Live, 10, "News", 0)
+
+    @Test
+    fun aRefreshKeepsEachRowsIdAndDropsWhatTheProviderNoLongerLists() {
+        val p = local.addPlaylist(PlaylistKind.Xtream, "Home", "sealed")
+        local.refresh(
+            p,
+            listOf(drama, comedy, news),
+            listOf(
+                ProviderTitle(Kind.Movie, 1, "One", year = 2001, categoryIds = listOf(10, 11)),
+                ProviderTitle(Kind.Movie, 2, "Two", categoryIds = listOf(10)),
+                // Same ext id, other kind: another row.
+                ProviderTitle(Kind.Series, 1, "Series one", categoryIds = listOf(99)),
+            ),
+            listOf(ProviderChannel(5, "Ch 5", num = 5, archiveDays = 3, categoryIds = listOf(10))),
+        )
+        val one = longs("SELECT id FROM title WHERE kind = 'movie' AND ext_id = 1").single()
+        assertEquals(3, longs("SELECT id FROM title").size)
+        // A category id is per kind: live category 10 is not movie category 10; an unknown one is skipped.
+        assertEquals(listOf("Comedy", "Drama"), strings("SELECT c.name FROM title_category tc JOIN category c ON c.id = tc.category_id WHERE tc.title_id = ? ORDER BY c.name", one))
+        assertEquals(listOf("News"), strings("SELECT c.name FROM channel_category cc JOIN category c ON c.id = cc.category_id"))
+        assertEquals(0, longs("SELECT COUNT(*) FROM title_category tc JOIN title t ON t.id = tc.title_id WHERE t.kind = 'series'").single())
+        db.execSQL("UPDATE title SET tmdb_id = 77 WHERE id = ?", arrayOf(one))
+
+        // Two goes, three comes, one changes its name and loses a category; Comedy goes.
+        local.refresh(
+            p,
+            listOf(drama, news),
+            listOf(
+                ProviderTitle(Kind.Movie, 1, "One (new)", year = 2001, categoryIds = listOf(10, 11)),
+                ProviderTitle(Kind.Movie, 3, "Three", categoryIds = listOf(10)),
+            ),
+            emptyList(),
+        )
+        assertEquals(listOf(one), longs("SELECT id FROM title WHERE ext_id = 1 AND kind = 'movie'"))
+        assertEquals(listOf("One (new)"), strings("SELECT name FROM title WHERE id = ?", one))
+        assertEquals("the match stays", listOf(77L), longs("SELECT tmdb_id FROM title WHERE id = ?", one))
+        assertEquals(listOf(1L, 3L), longs("SELECT ext_id FROM title ORDER BY ext_id"))
+        assertEquals(listOf("Drama"), strings("SELECT c.name FROM title_category tc JOIN category c ON c.id = tc.category_id WHERE tc.title_id = ?", one))
+        assertEquals(listOf("Drama", "News"), strings("SELECT name FROM category ORDER BY name"))
+        assertEquals(0, longs("SELECT COUNT(*) FROM channel").single())
+        assertEquals(listOf(2L), longs("SELECT refresh_run FROM playlist"))
+    }
+
+    @Test
+    fun aTitleListedTwiceIsOneRowInBothCategories() {
+        val p = local.addPlaylist(PlaylistKind.Xtream, "Home", "sealed")
+        local.refresh(
+            p,
+            listOf(drama, comedy),
+            listOf(ProviderTitle(Kind.Movie, 1, "One", categoryIds = listOf(10)), ProviderTitle(Kind.Movie, 1, "One", categoryIds = listOf(11))),
+            emptyList(),
+        )
+        assertEquals(1L, longs("SELECT COUNT(*) FROM title").single())
+        assertEquals(2L, longs("SELECT COUNT(*) FROM title_category").single())
+    }
+
+    @Test
+    fun episodesAreReplacedForTheirSeriesOnly() {
+        val p = local.addPlaylist(PlaylistKind.Xtream, "Home", "sealed")
+        local.refresh(p, emptyList(), listOf(ProviderTitle(Kind.Series, 1, "A"), ProviderTitle(Kind.Series, 2, "B")), emptyList())
+        val (a, b) = longs("SELECT id FROM title ORDER BY ext_id")
+        local.replaceEpisodes(a, listOf(ProviderEpisode(100, 1, 1, name = "Pilot"), ProviderEpisode(101, 1, 2)))
+        local.replaceEpisodes(b, listOf(ProviderEpisode(200, 1, 1)))
+        val pilot = longs("SELECT id FROM episode WHERE ext_id = 100").single()
+
+        local.replaceEpisodes(a, listOf(ProviderEpisode(100, 1, 1, name = "Pilot (HD)"), ProviderEpisode(102, 1, 3)))
+        assertEquals(listOf(pilot), longs("SELECT id FROM episode WHERE ext_id = 100"))
+        assertEquals(listOf("Pilot (HD)"), strings("SELECT name FROM episode WHERE id = ?", pilot))
+        assertEquals(listOf(100L, 102L), longs("SELECT ext_id FROM episode WHERE title_id = ? ORDER BY ext_id", a))
+        assertEquals(listOf(200L), longs("SELECT ext_id FROM episode WHERE title_id = ?", b))
+    }
+
+    @Test
+    fun deletingAPlaylistTakesItsRowsAndUserDataButLeavesTmdb() {
+        val p = local.addPlaylist(PlaylistKind.Xtream, "Home", "sealed")
+        val other = local.addPlaylist(PlaylistKind.M3u, "Other", "sealed")
+        local.refresh(p, listOf(drama), listOf(ProviderTitle(Kind.Series, 1, "A", categoryIds = listOf(10))), listOf(ProviderChannel(5, "Ch 5")))
+        local.refresh(other, emptyList(), listOf(ProviderTitle(Kind.Movie, 1, "B")), emptyList())
+        local.replaceEpisodes(longs("SELECT id FROM title WHERE playlist_id = ?", p).single(), listOf(ProviderEpisode(100, 1, 1)))
+        db.execSQL("INSERT INTO tmdb_title (kind, tmdb_id, fetched_at) VALUES ('series', 77, 0)")
+        db.execSQL("INSERT INTO progress VALUES (?, 'series', 1, 1, 1, 60, 3000, 0)", arrayOf(p))
+        db.execSQL("INSERT INTO watchlist VALUES (?, 'series', 1, 0)", arrayOf(p))
+        db.execSQL("INSERT INTO favorite_channel VALUES (?, 5)", arrayOf(p))
+        db.execSQL("INSERT INTO hidden_category VALUES (?, 'live', 10)", arrayOf(p))
+
+        local.deletePlaylist(p)
+        for (table in listOf("category", "title_category", "episode", "channel", "progress", "watchlist", "favorite_channel", "hidden_category")) {
+            assertEquals(table, 0L, longs("SELECT COUNT(*) FROM $table").single())
+        }
+        assertEquals(listOf("B"), strings("SELECT name FROM title"))
+        assertEquals(1L, longs("SELECT COUNT(*) FROM tmdb_title").single())
+    }
+
+    @Test
+    fun aRefreshOfAnUnknownPlaylistFailsAndTouchesNoOther() {
+        val p = local.addPlaylist(PlaylistKind.Xtream, "Home", "sealed")
+        local.refresh(p, listOf(drama), listOf(ProviderTitle(Kind.Movie, 1, "One", categoryIds = listOf(10))), emptyList())
+        val failed = runCatching { local.refresh(p + 1, emptyList(), emptyList(), emptyList()) }
+        assertTrue(failed.isFailure)
+        assertEquals(listOf("One"), strings("SELECT name FROM title"))
+        assertEquals(listOf(1L), longs("SELECT refresh_run FROM playlist WHERE id = ?", p))
+    }
+}

@@ -1,0 +1,489 @@
+package com.wtv.app.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import android.database.sqlite.SQLiteStatement
+
+/**
+ * The TV's own database for WTV-public (G1-1): the user's playlists, each one's catalog as the provider lists it, the
+ * TMDB data matched to its titles, and the user's data. Platform SQLite, no library.
+ *
+ * Provider rows are keyed by playlist and the provider's own id, so a refresh keeps each row's local id. The user's
+ * data is keyed by the provider's ids, not the local ones, so it outlives a title that leaves the list and comes back.
+ * TMDB rows are keyed by TMDB id and shared by every copy of a title.
+ *
+ * SQLite on Android 8 (the app's minimum) is 3.18, without `ON CONFLICT DO UPDATE`: an upsert is an update, then an
+ * insert when it changed nothing.
+ */
+class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context, name, null, VERSION) {
+    // A refresh writes for seconds (6–8 s for 20,000 titles on the streamer): the screens read meanwhile.
+    init {
+        setWriteAheadLoggingEnabled(true)
+    }
+
+    override fun onConfigure(db: SQLiteDatabase) = db.setForeignKeyConstraintsEnabled(true)
+
+    override fun onCreate(db: SQLiteDatabase) = SCHEMA.forEach(db::execSQL)
+
+    // shortcut: version 1 only; a later version adds its migration here.
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+
+    /** Adds a playlist. `login` is the provider login sealed by the keystore, never in clear. */
+    fun addPlaylist(kind: PlaylistKind, name: String, login: String, now: Long = System.currentTimeMillis()): Long =
+        writableDatabase.insertOrThrow(
+            "playlist",
+            null,
+            ContentValues().apply {
+                put("kind", kind.db)
+                put("name", name)
+                put("login", login)
+                put("added_at", now)
+            },
+        )
+
+    /** Deletes a playlist, and with it its catalog and the user's data for it. TMDB rows stay: they are shared. */
+    fun deletePlaylist(id: Long) {
+        writableDatabase.delete("playlist", "id = ?", arrayOf(id.toString()))
+    }
+
+    /**
+     * Writes a playlist's lists as the provider gave them now, in one transaction. Rows the provider still lists keep
+     * their local id; rows it no longer lists go, with their links and episodes. TMDB matches of a kept title stay.
+     */
+    fun refresh(
+        playlistId: Long,
+        categories: List<ProviderCategory>,
+        titles: List<ProviderTitle>,
+        channels: List<ProviderChannel>,
+        now: Long = System.currentTimeMillis(),
+    ) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val run = db.longQuery("SELECT refresh_run + 1 FROM playlist WHERE id = ?", playlistId)
+                ?: error("no playlist $playlistId")
+            val categoryIds = upsertCategories(db, playlistId, categories, run)
+            upsertTitles(db, playlistId, titles, categoryIds, run)
+            upsertChannels(db, playlistId, channels, categoryIds, run)
+            for (table in listOf("category", "title", "channel")) {
+                db.execSQL("DELETE FROM $table WHERE playlist_id = ? AND refresh_run <> ?", arrayOf(playlistId, run))
+            }
+            db.execSQL("UPDATE playlist SET refresh_run = ?, refreshed_at = ? WHERE id = ?", arrayOf(run, now, playlistId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Writes a series' episodes as the provider gave them when its page opened; the rest of its episodes go. */
+    fun replaceEpisodes(titleId: Long, episodes: List<ProviderEpisode>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val keep = episodes.map { it.extId }.toSet()
+            val stale = db.rawQuery("SELECT ext_id FROM episode WHERE title_id = ?", arrayOf(titleId.toString())).use { c ->
+                buildList { while (c.moveToNext()) c.getLong(0).takeIf { it !in keep }?.let(::add) }
+            }
+            stale.forEach { db.execSQL("DELETE FROM episode WHERE title_id = ? AND ext_id = ?", arrayOf(titleId, it)) }
+            val update = db.compileStatement(
+                "UPDATE episode SET season = ?, number = ?, name = ?, plot = ?, duration_secs = ?, image_url = ?, " +
+                    "container_ext = ?, added_at = ? WHERE title_id = ? AND ext_id = ?",
+            )
+            val insert = db.compileStatement(
+                "INSERT INTO episode (season, number, name, plot, duration_secs, image_url, container_ext, added_at, " +
+                    "title_id, ext_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            for (e in episodes) {
+                for (s in listOf(update, insert)) {
+                    s.clearBindings()
+                    s.bindLong(1, e.season.toLong())
+                    s.bindLong(2, e.number.toLong())
+                    s.text(3, e.name)
+                    s.text(4, e.plot)
+                    s.long(5, e.durationSecs?.toLong())
+                    s.text(6, e.imageUrl)
+                    s.text(7, e.containerExt)
+                    s.long(8, e.addedAt)
+                    s.bindLong(9, titleId)
+                    s.bindLong(10, e.extId)
+                }
+                if (update.executeUpdateDelete() == 0) insert.executeInsert()
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun upsertCategories(db: SQLiteDatabase, playlistId: Long, categories: List<ProviderCategory>, run: Long): Map<Pair<String, Long>, Long> {
+        val update = db.compileStatement(
+            "UPDATE category SET name = ?, position = ?, refresh_run = ? WHERE playlist_id = ? AND kind = ? AND ext_id = ?",
+        )
+        val insert = db.compileStatement(
+            "INSERT INTO category (name, position, refresh_run, playlist_id, kind, ext_id) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        for (c in categories) {
+            for (s in listOf(update, insert)) {
+                s.clearBindings()
+                s.bindString(1, c.name)
+                s.bindLong(2, c.position.toLong())
+                s.bindLong(3, run)
+                s.bindLong(4, playlistId)
+                s.bindString(5, c.kind.db)
+                s.bindLong(6, c.extId)
+            }
+            if (update.executeUpdateDelete() == 0) insert.executeInsert()
+        }
+        return db.rawQuery("SELECT kind, ext_id, id FROM category WHERE playlist_id = ?", arrayOf(playlistId.toString())).use { c ->
+            buildMap { while (c.moveToNext()) put(c.getString(0) to c.getLong(1), c.getLong(2)) }
+        }
+    }
+
+    private fun upsertTitles(db: SQLiteDatabase, playlistId: Long, titles: List<ProviderTitle>, categoryIds: Map<Pair<String, Long>, Long>, run: Long) {
+        val columns = listOf(
+            "name", "year", "plot", "genres", "cast_names", "director", "rating", "poster_url", "backdrop_url", "trailer",
+            "runtime_min", "container_ext", "provider_tmdb_id", "added_at", "refresh_run",
+        )
+        val known = db.rawQuery("SELECT kind, ext_id, id FROM title WHERE playlist_id = ?", arrayOf(playlistId.toString())).use { c ->
+            HashMap<Pair<String, Long>, Long>().apply { while (c.moveToNext()) put(c.getString(0) to c.getLong(1), c.getLong(2)) }
+        }
+        val update = db.compileStatement("UPDATE title SET ${columns.joinToString { "$it = ?" }} WHERE id = ?")
+        val insert = db.compileStatement(
+            "INSERT INTO title (${columns.joinToString()}, playlist_id, kind, ext_id) VALUES (${List(columns.size + 3) { "?" }.joinToString()})",
+        )
+        db.execSQL("DELETE FROM title_category WHERE title_id IN (SELECT id FROM title WHERE playlist_id = ?)", arrayOf(playlistId))
+        val link = db.compileStatement("INSERT OR IGNORE INTO title_category (title_id, category_id) VALUES (?, ?)")
+        for (t in titles) {
+            val existing = known[t.kind.db to t.extId]
+            val s = if (existing == null) insert else update
+            s.clearBindings()
+            s.bindString(1, t.name)
+            s.long(2, t.year?.toLong())
+            s.text(3, t.plot)
+            s.text(4, t.genres)
+            s.text(5, t.castNames)
+            s.text(6, t.director)
+            if (t.rating == null) s.bindNull(7) else s.bindDouble(7, t.rating)
+            s.text(8, t.posterUrl)
+            s.text(9, t.backdropUrl)
+            s.text(10, t.trailer)
+            s.long(11, t.runtimeMin?.toLong())
+            s.text(12, t.containerExt)
+            s.long(13, t.tmdbId)
+            s.long(14, t.addedAt)
+            s.bindLong(15, run)
+            if (existing == null) {
+                s.bindLong(16, playlistId)
+                s.bindString(17, t.kind.db)
+                s.bindLong(18, t.extId)
+            } else {
+                s.bindLong(16, existing)
+            }
+            // A title listed twice (in two categories, by some providers) is one row: the second is an update.
+            val titleId = existing ?: insert.executeInsert().also { known[t.kind.db to t.extId] = it }
+            if (existing != null) update.executeUpdateDelete()
+            for (ext in t.categoryIds) {
+                val categoryId = categoryIds[t.kind.db to ext] ?: continue
+                link.bindLong(1, titleId)
+                link.bindLong(2, categoryId)
+                link.executeInsert()
+            }
+        }
+    }
+
+    private fun upsertChannels(db: SQLiteDatabase, playlistId: Long, channels: List<ProviderChannel>, categoryIds: Map<Pair<String, Long>, Long>, run: Long) {
+        val update = db.compileStatement(
+            "UPDATE channel SET name = ?, num = ?, logo_url = ?, epg_channel_id = ?, archive_days = ?, is_radio = ?, " +
+                "position = ?, refresh_run = ? WHERE playlist_id = ? AND ext_id = ?",
+        )
+        val insert = db.compileStatement(
+            "INSERT INTO channel (name, num, logo_url, epg_channel_id, archive_days, is_radio, position, refresh_run, " +
+                "playlist_id, ext_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        val id = db.compileStatement("SELECT id FROM channel WHERE playlist_id = ? AND ext_id = ?")
+        db.execSQL("DELETE FROM channel_category WHERE channel_id IN (SELECT id FROM channel WHERE playlist_id = ?)", arrayOf(playlistId))
+        val link = db.compileStatement("INSERT OR IGNORE INTO channel_category (channel_id, category_id) VALUES (?, ?)")
+        channels.forEachIndexed { position, ch ->
+            for (s in listOf(update, insert)) {
+                s.clearBindings()
+                s.bindString(1, ch.name)
+                s.long(2, ch.num?.toLong())
+                s.text(3, ch.logoUrl)
+                s.text(4, ch.epgChannelId)
+                s.bindLong(5, ch.archiveDays.toLong())
+                s.bindLong(6, if (ch.isRadio) 1 else 0)
+                s.bindLong(7, position.toLong())
+                s.bindLong(8, run)
+                s.bindLong(9, playlistId)
+                s.bindLong(10, ch.extId)
+            }
+            val channelId = if (update.executeUpdateDelete() == 0) {
+                insert.executeInsert()
+            } else {
+                id.clearBindings()
+                id.bindLong(1, playlistId)
+                id.bindLong(2, ch.extId)
+                id.simpleQueryForLong()
+            }
+            for (ext in ch.categoryIds) {
+                val categoryId = categoryIds["live" to ext] ?: continue
+                link.bindLong(1, channelId)
+                link.bindLong(2, categoryId)
+                link.executeInsert()
+            }
+        }
+    }
+
+    companion object {
+        const val NAME = "wtv-local.db"
+        const val VERSION = 1
+
+        /** Version 1 of the tables. Every provider row goes with its playlist; TMDB rows are shared and stay. */
+        internal val SCHEMA = listOf(
+            // A login sealed by the keystore (ProviderLogin's cipher). `refresh_run` counts refreshes: a row not seen in
+            // the latest one is gone from the provider.
+            """CREATE TABLE playlist (
+                id INTEGER PRIMARY KEY,
+                kind TEXT NOT NULL CHECK (kind IN ('xtream', 'm3u')),
+                name TEXT NOT NULL,
+                login TEXT NOT NULL,
+                added_at INTEGER NOT NULL,
+                refreshed_at INTEGER,
+                refresh_run INTEGER NOT NULL DEFAULT 0
+            )""",
+            """CREATE TABLE category (
+                id INTEGER PRIMARY KEY,
+                playlist_id INTEGER NOT NULL REFERENCES playlist ON DELETE CASCADE,
+                kind TEXT NOT NULL CHECK (kind IN ('movie', 'series', 'live')),
+                ext_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                position INTEGER NOT NULL,
+                refresh_run INTEGER NOT NULL,
+                UNIQUE (playlist_id, kind, ext_id)
+            )""",
+            // The provider's text and images, as listed; `tmdb_id` and `match_tried_at` are set by the match (G1-5).
+            """CREATE TABLE title (
+                id INTEGER PRIMARY KEY,
+                playlist_id INTEGER NOT NULL REFERENCES playlist ON DELETE CASCADE,
+                kind TEXT NOT NULL CHECK (kind IN ('movie', 'series')),
+                ext_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                year INTEGER,
+                plot TEXT,
+                genres TEXT,
+                cast_names TEXT,
+                director TEXT,
+                rating REAL,
+                poster_url TEXT,
+                backdrop_url TEXT,
+                trailer TEXT,
+                runtime_min INTEGER,
+                container_ext TEXT,
+                provider_tmdb_id INTEGER,
+                added_at INTEGER,
+                refresh_run INTEGER NOT NULL,
+                tmdb_id INTEGER,
+                match_tried_at INTEGER,
+                UNIQUE (playlist_id, kind, ext_id)
+            )""",
+            "CREATE INDEX title_added ON title (playlist_id, kind, added_at)",
+            "CREATE INDEX title_tmdb ON title (kind, tmdb_id)",
+            """CREATE TABLE title_category (
+                title_id INTEGER NOT NULL REFERENCES title ON DELETE CASCADE,
+                category_id INTEGER NOT NULL REFERENCES category ON DELETE CASCADE,
+                PRIMARY KEY (title_id, category_id)
+            )""",
+            "CREATE INDEX title_category_by_category ON title_category (category_id)",
+            """CREATE TABLE episode (
+                id INTEGER PRIMARY KEY,
+                title_id INTEGER NOT NULL REFERENCES title ON DELETE CASCADE,
+                ext_id INTEGER NOT NULL,
+                season INTEGER NOT NULL,
+                number INTEGER NOT NULL,
+                name TEXT,
+                plot TEXT,
+                duration_secs INTEGER,
+                image_url TEXT,
+                container_ext TEXT,
+                added_at INTEGER,
+                UNIQUE (title_id, ext_id)
+            )""",
+            """CREATE TABLE channel (
+                id INTEGER PRIMARY KEY,
+                playlist_id INTEGER NOT NULL REFERENCES playlist ON DELETE CASCADE,
+                ext_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                num INTEGER,
+                logo_url TEXT,
+                epg_channel_id TEXT,
+                archive_days INTEGER NOT NULL,
+                is_radio INTEGER NOT NULL,
+                position INTEGER NOT NULL,
+                refresh_run INTEGER NOT NULL,
+                UNIQUE (playlist_id, ext_id)
+            )""",
+            """CREATE TABLE channel_category (
+                channel_id INTEGER NOT NULL REFERENCES channel ON DELETE CASCADE,
+                category_id INTEGER NOT NULL REFERENCES category ON DELETE CASCADE,
+                PRIMARY KEY (channel_id, category_id)
+            )""",
+            // TMDB data from the match function (G1-4), one row per TMDB title, shared by its copies in every playlist.
+            """CREATE TABLE tmdb_title (
+                kind TEXT NOT NULL CHECK (kind IN ('movie', 'series')),
+                tmdb_id INTEGER NOT NULL,
+                name_en TEXT,
+                name_he TEXT,
+                overview_en TEXT,
+                overview_he TEXT,
+                year INTEGER,
+                genre_ids TEXT,
+                certification TEXT,
+                poster TEXT,
+                backdrop TEXT,
+                rating REAL,
+                original_language TEXT,
+                runtime_min INTEGER,
+                fetched_at INTEGER NOT NULL,
+                PRIMARY KEY (kind, tmdb_id)
+            )""",
+            """CREATE TABLE tmdb_genre (
+                kind TEXT NOT NULL,
+                id INTEGER NOT NULL,
+                name_en TEXT NOT NULL,
+                name_he TEXT,
+                PRIMARY KEY (kind, id)
+            )""",
+            """CREATE TABLE tmdb_episode (
+                series_tmdb_id INTEGER NOT NULL,
+                season INTEGER NOT NULL,
+                number INTEGER NOT NULL,
+                name_en TEXT,
+                name_he TEXT,
+                overview_en TEXT,
+                overview_he TEXT,
+                still TEXT,
+                PRIMARY KEY (series_tmdb_id, season, number)
+            )""",
+            """CREATE TABLE person (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                profile TEXT
+            )""",
+            // Cast (role 'actor', in billing order) and crew of a TMDB title.
+            """CREATE TABLE credit (
+                kind TEXT NOT NULL,
+                tmdb_id INTEGER NOT NULL,
+                person_id INTEGER NOT NULL REFERENCES person,
+                role TEXT NOT NULL CHECK (role IN ('actor', 'director', 'writer', 'creator')),
+                character TEXT,
+                position INTEGER NOT NULL,
+                PRIMARY KEY (kind, tmdb_id, role, person_id)
+            )""",
+            "CREATE INDEX credit_by_person ON credit (person_id)",
+            // The user's data, by the provider's ids. A movie's progress has season and episode 0.
+            """CREATE TABLE progress (
+                playlist_id INTEGER NOT NULL REFERENCES playlist ON DELETE CASCADE,
+                kind TEXT NOT NULL,
+                title_ext_id INTEGER NOT NULL,
+                season INTEGER NOT NULL,
+                episode INTEGER NOT NULL,
+                position_secs INTEGER NOT NULL,
+                duration_secs INTEGER,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (playlist_id, kind, title_ext_id, season, episode)
+            )""",
+            "CREATE INDEX progress_newest ON progress (playlist_id, updated_at)",
+            """CREATE TABLE watchlist (
+                playlist_id INTEGER NOT NULL REFERENCES playlist ON DELETE CASCADE,
+                kind TEXT NOT NULL,
+                title_ext_id INTEGER NOT NULL,
+                added_at INTEGER NOT NULL,
+                PRIMARY KEY (playlist_id, kind, title_ext_id)
+            )""",
+            """CREATE TABLE favorite_channel (
+                playlist_id INTEGER NOT NULL REFERENCES playlist ON DELETE CASCADE,
+                channel_ext_id INTEGER NOT NULL,
+                PRIMARY KEY (playlist_id, channel_ext_id)
+            )""",
+            """CREATE TABLE hidden_channel (
+                playlist_id INTEGER NOT NULL REFERENCES playlist ON DELETE CASCADE,
+                channel_ext_id INTEGER NOT NULL,
+                PRIMARY KEY (playlist_id, channel_ext_id)
+            )""",
+            // A hidden live group, or with kind 'movie' or 'series' a hidden category (G1-8).
+            """CREATE TABLE hidden_category (
+                playlist_id INTEGER NOT NULL REFERENCES playlist ON DELETE CASCADE,
+                kind TEXT NOT NULL,
+                category_ext_id INTEGER NOT NULL,
+                PRIMARY KEY (playlist_id, kind, category_ext_id)
+            )""",
+            // App-wide choices: the active playlist, the radio switch.
+            """CREATE TABLE setting (
+                key TEXT PRIMARY KEY,
+                value TEXT
+            )""",
+        )
+    }
+}
+
+enum class PlaylistKind(val db: String) { Xtream("xtream"), M3u("m3u") }
+
+enum class CategoryKind(val db: String) { Movie("movie"), Series("series"), Live("live") }
+
+/** A category as the provider lists it; `position` is its place in the provider's list. */
+data class ProviderCategory(val kind: CategoryKind, val extId: Long, val name: String, val position: Int)
+
+/** A movie or series as the provider lists it. `addedAt` is in milliseconds; `tmdbId` is the provider's own, if any. */
+data class ProviderTitle(
+    val kind: Kind,
+    val extId: Long,
+    val name: String,
+    val year: Int? = null,
+    val plot: String? = null,
+    val genres: String? = null,
+    val castNames: String? = null,
+    val director: String? = null,
+    val rating: Double? = null,
+    val posterUrl: String? = null,
+    val backdropUrl: String? = null,
+    val trailer: String? = null,
+    val runtimeMin: Int? = null,
+    val containerExt: String? = null,
+    val tmdbId: Long? = null,
+    val categoryIds: List<Long> = emptyList(),
+    val addedAt: Long? = null,
+)
+
+/** A live channel as the provider lists it, in the provider's order. */
+data class ProviderChannel(
+    val extId: Long,
+    val name: String,
+    val num: Int? = null,
+    val logoUrl: String? = null,
+    val epgChannelId: String? = null,
+    val archiveDays: Int = 0,
+    val isRadio: Boolean = false,
+    val categoryIds: List<Long> = emptyList(),
+)
+
+/** A series episode as the provider lists it. */
+data class ProviderEpisode(
+    val extId: Long,
+    val season: Int,
+    val number: Int,
+    val name: String? = null,
+    val plot: String? = null,
+    val durationSecs: Int? = null,
+    val imageUrl: String? = null,
+    val containerExt: String? = null,
+    val addedAt: Long? = null,
+)
+
+private fun SQLiteStatement.text(i: Int, v: String?) = if (v == null) bindNull(i) else bindString(i, v)
+
+private fun SQLiteStatement.long(i: Int, v: Long?) = if (v == null) bindNull(i) else bindLong(i, v)
+
+private fun SQLiteDatabase.longQuery(sql: String, vararg args: Any): Long? =
+    rawQuery(sql, args.map { it.toString() }.toTypedArray()).use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
