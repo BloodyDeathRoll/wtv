@@ -51,6 +51,10 @@ android {
             dimension = "app"
             applicationId = "com.wtv.player"
             buildConfigField("boolean", "PUBLIC", "true")
+            // No sign-in and no WTW: their keys are not shipped in this app.
+            for (name in listOf("WTW_SUPABASE_URL", "WTW_SUPABASE_KEY", "GOOGLE_TV_CLIENT_ID", "GOOGLE_TV_CLIENT_SECRET")) {
+                buildConfigField("String", name, "\"\"")
+            }
         }
     }
 

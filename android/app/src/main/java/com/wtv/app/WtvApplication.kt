@@ -62,7 +62,7 @@ class WtvApplication : Application() {
      * The WTW account in use, if any: connected, and not on a playlist the user added (G1-10), where the app is the
      * plain player and shows nothing that needs WTW.
      */
-    val wtwEmail: String? get() = if (source.also { catalog } is Source.Local) null else wtw.email
+    val wtwEmail: String? get() = if (BuildConfig.PUBLIC || source.also { catalog } is Source.Local) null else wtw.email
 
     /** Ratings (Love / Like / Dislike) and the Recommended sort: today's mode only (G1-10). */
     val ranks: Boolean get() = source.also { catalog } !is Source.Local
