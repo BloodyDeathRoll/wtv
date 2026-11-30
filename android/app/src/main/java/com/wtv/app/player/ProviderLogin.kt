@@ -2,11 +2,13 @@ package com.wtv.app.player
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -48,10 +50,13 @@ data class ProviderLogin(val server: String, val user: String, val password: Str
 
         /**
          * `plain` encrypted with the keystore key; null if the keystore failed. A playlist's login (G1-8) is sealed
-         * the same way as this one.
+         * the same way as this one, so the key is replaced only when it no longer works at all (invalidated): replacing
+         * it makes every login sealed with it unreadable. Any other failure is tried once more.
          */
-        fun seal(plain: String): String? = runCatching { encrypt(plain) }.recoverCatching {
-            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
+        fun seal(plain: String): String? = runCatching { encrypt(plain) }.recoverCatching { e ->
+            if (e is KeyPermanentlyInvalidatedException || e is UnrecoverableKeyException) {
+                KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
+            }
             encrypt(plain)
         }.getOrNull()
 

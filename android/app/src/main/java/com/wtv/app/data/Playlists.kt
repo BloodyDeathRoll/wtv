@@ -4,11 +4,13 @@ import com.wtv.app.player.ProviderLogin
 import com.wtv.app.player.ProviderLogin.Companion.json
 import com.wtv.app.player.serverBase
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okio.Buffer
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -89,7 +91,8 @@ class Playlists(private val db: LocalDb, private val http: OkHttpClient, private
             val id = withContext(Dispatchers.IO) { db.addPlaylist(PlaylistKind.Xtream, label, sealed) }
             keepOnSuccess(id) { refreshPlaylist(db, id, reader) }
         } else {
-            val address = link?.trim()?.takeIf { it.isNotEmpty() } ?: throw PlaylistException("no link")
+            // A `|User-Agent=…` hint after the address is not part of it.
+            val address = link?.substringBefore('|')?.trim()?.takeIf { it.isNotEmpty() } ?: throw PlaylistException("no link")
             val m3u = sortM3u(parseM3u(download(address)))
             if (m3u.titles.isEmpty() && m3u.channels.isEmpty()) throw PlaylistException("the playlist lists nothing")
             val sealed = ProviderLogin.seal(JSONObject().put("link", address).toString()) ?: throw PlaylistException(KEYSTORE)
@@ -105,7 +108,8 @@ class Playlists(private val db: LocalDb, private val http: OkHttpClient, private
         try {
             first()
         } catch (e: Exception) {
-            withContext(Dispatchers.IO) { db.deletePlaylist(id) }
+            // Also when the add is cancelled (Back, a recreated screen): no half-read playlist stays.
+            withContext(NonCancellable + Dispatchers.IO) { db.deletePlaylist(id) }
             if (e is IOException) throw PlaylistException(e.message ?: e.javaClass.simpleName)
             throw e
         }
@@ -135,7 +139,12 @@ class Playlists(private val db: LocalDb, private val http: OkHttpClient, private
                 if (!it.isSuccessful) throw PlaylistException("HTTP ${it.code}")
                 val body = it.body ?: throw PlaylistException("empty answer")
                 if (body.contentLength() > MAX_M3U_BYTES) throw PlaylistException("the playlist is too large")
-                body.string().also { text -> if (text.length > MAX_M3U_BYTES) throw PlaylistException("the playlist is too large") }
+                // Capped while it reads: a server that sends no length cannot fill the memory.
+                val bytes = Buffer()
+                while (body.source().read(bytes, 64 * 1024) != -1L) {
+                    if (bytes.size > MAX_M3U_BYTES) throw PlaylistException("the playlist is too large")
+                }
+                bytes.readUtf8()
             }
         } catch (e: PlaylistException) {
             throw e
@@ -151,8 +160,8 @@ class Playlists(private val db: LocalDb, private val http: OkHttpClient, private
         const val SERVER = "server"
         private const val KEYSTORE = "this device could not encrypt the login"
         private const val LIST_TIMEOUT_SECS = 120L
-        /** A very large M3U (100,000 entries) is about 30 MB. */
-        private const val MAX_M3U_BYTES = 64L * 1024 * 1024
+        /** A very large M3U (100,000 entries) is about 30 MB; read as text it takes twice that in memory. */
+        private const val MAX_M3U_BYTES = 40L * 1024 * 1024
 
         /** A playlist's name when none is typed: its server's host. */
         fun hostOf(address: String): String =

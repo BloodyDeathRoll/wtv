@@ -13,6 +13,10 @@ import com.wtv.app.data.ProviderCategory
 import com.wtv.app.data.ProviderTitle
 import com.wtv.app.data.Source
 import com.wtv.app.player.ProviderLogin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -58,7 +62,7 @@ class PlaylistsTest {
         legacy = ProviderLogin("tv.example", "u", "p")
         assertEquals(Source.Server, playlists.source())
 
-        val id = playlists.add("", login = null, link = "http://lists.example/my.m3u")
+        val id = playlists.add("", login = null, link = "http://lists.example/my.m3u|User-Agent=VLC")
         assertEquals(listOf("http://lists.example/my.m3u"), asked)
         val active = playlists.source() as Source.Local
         assertEquals(id, active.id)
@@ -89,6 +93,24 @@ class PlaylistsTest {
             assertTrue(playlists.list().isEmpty())
             assertEquals(Source.None, playlists.source())
         }
+    }
+
+    @Test
+    fun anAddCancelledWhileItReadsLeavesNoPlaylist() = runBlocking {
+        // Sign-in answers at once; the lists take long, and the add is cancelled meanwhile.
+        val slow = OkHttpClient.Builder().addInterceptor { chain ->
+            val signIn = chain.request().url.queryParameter("action") == null
+            if (!signIn) Thread.sleep(3_000)
+            val body = if (signIn) """{"user_info":{"status":"Active","allowed_output_formats":["ts"]}}""" else "[]"
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(body.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val playlists = Playlists(local, slow) { null }
+        val job = launch(Dispatchers.IO) { playlists.add("x", ProviderLogin("tv.example", "u", "p"), link = null) }
+        delay(1_000)
+        job.cancelAndJoin()
+        assertTrue(playlists.list().isEmpty())
+        assertEquals(Source.None, playlists.source())
     }
 
     @Test
