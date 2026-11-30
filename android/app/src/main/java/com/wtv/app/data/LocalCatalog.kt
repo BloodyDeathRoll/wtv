@@ -21,7 +21,7 @@ import kotlinx.coroutines.withContext
  *
  * `loadDetails` reads a title's details from the provider when its page opens (G1-2's `loadDetails`).
  *
- * Not here yet: the user's data (G1-6) and what needs WTW (G1-10, Goal 2). Those methods answer "none".
+ * The user's data is the device's (G1-6). Not here: what needs WTW (G1-10 hides it, Goal 2 adds it). Those methods answer "none".
  */
 class LocalCatalog(
     private val db: LocalDb,
@@ -180,24 +180,145 @@ class LocalCatalog(
         ) { Channel(it.getLong(0), it.getLong(1), it.getString(2), it.intOrNull(3), it.text(4), it.getInt(5), it.getInt(6) == 1, categories[it.getLong(0)].orEmpty()) }
     }
 
-    // ── The user's data: G1-6 ──
+    // ── The user's data (G1-6): keyed by the provider's ids, so it outlives a title that leaves the list ──
 
-    override suspend fun saveProgress(titleId: Long, episodeId: Long?, positionSecs: Int, durationSecs: Int?) = Unit
-    override suspend fun progress(title: Title): List<Progress> = emptyList()
-    override suspend fun clearProgress(titleIds: Collection<Long>) = Unit
-    override suspend fun continueWatching(): List<ContinueItem> = emptyList()
-    override suspend fun finishedTitles(limit: Int, kind: Kind?): List<Title> = emptyList()
-    override suspend fun favoriteChannels(): Set<Long> = emptySet()
-    override suspend fun setFavorite(channelId: Long, favorite: Boolean) = Unit
-    override suspend fun marks(title: Title): Marks = Marks()
-    override suspend fun setWatchlist(title: Title, on: Boolean) = Unit
-    override suspend fun watchlist(): List<Title> = emptyList()
-    override suspend fun liveFilters(): LiveFilters = LiveFilters()
-    override suspend fun setChannelHidden(channelId: Long, hidden: Boolean) = Unit
-    override suspend fun setGroupHidden(categoryId: Int, hidden: Boolean) = Unit
-    override suspend fun setShowRadio(show: Boolean) = Unit
+    override suspend fun saveProgress(titleId: Long, episodeId: Long?, positionSecs: Int, durationSecs: Int?) = write {
+        // A movie's progress is season and episode 0.
+        val (season, number) = episodeId?.let { id ->
+            longs("SELECT season, number FROM episode WHERE id = ? AND title_id = ?", id, titleId).let { it[0].toInt() to it[1].toInt() }
+        } ?: (0 to 0)
+        it.execSQL(
+            "INSERT OR REPLACE INTO progress SELECT playlist_id, kind, ext_id, ?, ?, ?, ?, ? FROM title WHERE id = ?",
+            arrayOf<Any?>(season, number, positionSecs, durationSecs, System.currentTimeMillis(), titleId),
+        )
+    }
+
+    override suspend fun progress(title: Title): List<Progress> = read(
+        "SELECT t.id, g.season, g.episode, g.position_secs, g.duration_secs FROM progress g $PROGRESS_TITLE WHERE $CARD_OF_T = CAST(? AS INTEGER) ORDER BY g.updated_at DESC",
+        title.groupId ?: title.id,
+    ) { progressOf(it, 0) }
+
+    /** Forgets the positions saved on these copies; pass every copy's (`progress(title)`'s ids) to clear a card. */
+    override suspend fun clearProgress(titleIds: Collection<Long>) {
+        if (titleIds.isEmpty()) return
+        write {
+            it.execSQL(
+                "DELETE FROM progress WHERE EXISTS (SELECT 1 FROM title t WHERE t.id IN (${titleIds.joinToString(",")}) AND " +
+                    "t.playlist_id = progress.playlist_id AND t.kind = progress.kind AND t.ext_id = progress.title_ext_id)",
+            )
+        }
+    }
+
+    override suspend fun continueWatching(): List<ContinueItem> {
+        val rows = read(
+            "SELECT t.id, g.season, g.episode, g.position_secs, g.duration_secs, $CARD_OF_T FROM progress g $PROGRESS_TITLE " +
+                "WHERE g.playlist_id = ? ORDER BY g.updated_at DESC LIMIT $CONTINUE_ROWS",
+            playlistId,
+        ) { it.getLong(5) to progressOf(it, 0) }
+        if (rows.isEmpty()) return emptyList()
+        val cards = titles("WHERE t.id IN (${rows.map { it.first }.distinct().joinToString(",")})").associateBy { it.id }
+        // One card per title, from its newest row; a finished movie leaves the row, a series stays for its next episode.
+        return rows.mapNotNull { (card, p) -> cards[card]?.let { ContinueItem(it, p) } }
+            .distinctBy { it.title.id }
+            .filterNot { !it.progress.isEpisode && it.progress.finished }
+            .take(CONTINUE_CARDS)
+    }
+
+    // "Watch it again" without WTW: cards finished, last first; a series when its last stored episode is.
+    override suspend fun finishedTitles(limit: Int, kind: Kind?): List<Title> {
+        val done = read(
+            "SELECT $CARD_OF_T, MAX(g.updated_at) FROM progress g $PROGRESS_TITLE WHERE g.playlist_id = ?${if (kind != null) " AND g.kind = ?" else ""} " +
+                "AND g.duration_secs > 0 AND g.position_secs >= g.duration_secs * $FINISHED_AT AND NOT EXISTS (SELECT 1 FROM episode e " +
+                "WHERE e.title_id = t.id AND (e.season > g.season OR (e.season = g.season AND e.number > g.episode))) " +
+                "GROUP BY 1 ORDER BY 2 DESC LIMIT $limit",
+            *listOfNotNull<Any>(playlistId, kind?.db).toTypedArray(),
+        ) { it.getLong(0) }
+        if (done.isEmpty()) return emptyList()
+        val cards = titles("WHERE t.id IN (${done.joinToString(",")})").associateBy { it.id }
+        return done.mapNotNull { cards[it] }
+    }
+
+    override suspend fun favoriteChannels(): Set<Long> = read(
+        "SELECT ch.id FROM favorite_channel f JOIN channel ch ON ch.playlist_id = f.playlist_id AND ch.ext_id = f.channel_ext_id WHERE f.playlist_id = ?",
+        playlistId,
+    ) { it.getLong(0) }.toSet()
+
+    override suspend fun setFavorite(channelId: Long, favorite: Boolean) = channelMark("favorite_channel", channelId, favorite)
+
+    override suspend fun marks(title: Title): Marks = Marks(
+        rating = null,
+        // By the card's group: an entry made while another copy was the card counts too.
+        onWatchlist = read("SELECT 1 FROM watchlist w $WATCHLIST_TITLE WHERE $CARD_OF_T = CAST(? AS INTEGER)", title.cardId) { true }.isNotEmpty(),
+    )
+
+    override suspend fun setWatchlist(title: Title, on: Boolean) {
+        write {
+            if (on) {
+                it.execSQL("INSERT OR IGNORE INTO watchlist SELECT playlist_id, kind, ext_id, ? FROM title WHERE id = ?", arrayOf<Any?>(System.currentTimeMillis(), title.cardId))
+            } else {
+                it.execSQL(
+                    "DELETE FROM watchlist WHERE EXISTS (SELECT 1 FROM title t WHERE $CARD_OF_T = CAST(? AS INTEGER) AND t.playlist_id = watchlist.playlist_id " +
+                        "AND t.kind = watchlist.kind AND t.ext_id = watchlist.title_ext_id)",
+                    arrayOf<Any?>(title.cardId),
+                )
+            }
+        }
+        watchlistVersion++
+    }
+
+    // A title the provider dropped is left out, as on the server; its entry comes back with it. An entry made on a copy
+    // that is no longer the card shows as its card.
+    override suspend fun watchlist(): List<Title> {
+        val cards = read("SELECT $CARD_OF_T FROM watchlist w $WATCHLIST_TITLE WHERE w.playlist_id = ? ORDER BY w.added_at DESC", playlistId) { it.getLong(0) }.distinct()
+        if (cards.isEmpty()) return emptyList()
+        val byId = titles("WHERE t.id IN (${cards.joinToString(",")})").associateBy { it.id }
+        return cards.mapNotNull { byId[it] }
+    }
+
+    override suspend fun liveFilters(): LiveFilters = LiveFilters(
+        hiddenChannels = read(
+            "SELECT ch.id FROM hidden_channel h JOIN channel ch ON ch.playlist_id = h.playlist_id AND ch.ext_id = h.channel_ext_id WHERE h.playlist_id = ?",
+            playlistId,
+        ) { it.getLong(0) }.toSet(),
+        hiddenGroups = read(
+            "SELECT c.id FROM hidden_category h JOIN category c ON c.playlist_id = h.playlist_id AND c.kind = h.kind AND c.ext_id = h.category_ext_id " +
+                "WHERE h.playlist_id = ? AND h.kind = 'live'",
+            playlistId,
+        ) { it.getInt(0) }.toSet(),
+        showRadio = read("SELECT value FROM setting WHERE key = ?", SHOW_RADIO) { it.getString(0) }.firstOrNull() != "false",
+    )
+
+    override suspend fun setChannelHidden(channelId: Long, hidden: Boolean) = channelMark("hidden_channel", channelId, hidden)
+
+    override suspend fun setGroupHidden(categoryId: Int, hidden: Boolean) = write {
+        if (hidden) {
+            it.execSQL("INSERT OR IGNORE INTO hidden_category SELECT playlist_id, kind, ext_id FROM category WHERE id = ? AND kind = 'live'", arrayOf<Any?>(categoryId))
+        } else {
+            it.execSQL(
+                "DELETE FROM hidden_category WHERE EXISTS (SELECT 1 FROM category c WHERE c.id = ? AND c.playlist_id = hidden_category.playlist_id " +
+                    "AND c.kind = hidden_category.kind AND c.ext_id = hidden_category.category_ext_id)",
+                arrayOf<Any?>(categoryId),
+            )
+        }
+    }
+
+    override suspend fun setShowRadio(show: Boolean) = write {
+        it.execSQL("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)", arrayOf<Any?>(SHOW_RADIO, show.toString()))
+    }
+
     override var watchlistVersion by mutableIntStateOf(0)
         private set
+
+    private suspend fun channelMark(table: String, channelId: Long, on: Boolean) = write {
+        if (on) {
+            it.execSQL("INSERT OR IGNORE INTO $table SELECT playlist_id, ext_id FROM channel WHERE id = ?", arrayOf<Any?>(channelId))
+        } else {
+            it.execSQL(
+                "DELETE FROM $table WHERE EXISTS (SELECT 1 FROM channel ch WHERE ch.id = ? AND ch.playlist_id = $table.playlist_id AND ch.ext_id = $table.channel_ext_id)",
+                arrayOf<Any?>(channelId),
+            )
+        }
+    }
 
     // ── What needs WTW: hidden in Goal 1 (G1-10), by TMDB key in Goal 2 ──
 
@@ -227,6 +348,12 @@ class LocalCatalog(
 
     private suspend fun titles(where: String, vararg args: Any): List<Title> = read("SELECT $TITLE FROM title t $TMDB $where", *args, map = ::title)
 
+    private suspend fun write(block: (android.database.sqlite.SQLiteDatabase) -> Unit) = withContext(Dispatchers.IO) { block(db.writableDatabase) }
+
+    /** The longs of the first row of `sql`. */
+    private fun longs(sql: String, vararg args: Any): List<Long> =
+        db.readableDatabase.rawQuery(sql, args.map { it.toString() }.toTypedArray()).use { c -> if (c.moveToFirst()) List(c.columnCount) { c.getLong(it) } else error("not found") }
+
     // Arguments are bound as text: fine against INTEGER columns, which convert them; not against an expression.
     private suspend fun <T> read(sql: String, vararg args: Any, map: (Cursor) -> T): List<T> = withContext(Dispatchers.IO) {
         db.readableDatabase.rawQuery(sql, args.map { it.toString() }.toTypedArray()).use { c -> buildList { while (c.moveToNext()) add(map(c)) } }
@@ -240,6 +367,23 @@ class LocalCatalog(
             "tm.overview_en, tm.overview_he, tm.genre_ids, tm.certification, tm.backdrop, tm.poster, t.backdrop_url, t.poster_url, " +
             "COALESCE(tm.runtime_min, t.runtime_min), t.director, t.cast_names, tm.rating, tm.original_language, t.group_id"
         const val PEOPLE_LIMIT = 20
+        /** The title a user-data row is about, by the provider's ids: none when the provider dropped it. */
+        const val PROGRESS_TITLE = "JOIN title t ON t.playlist_id = g.playlist_id AND t.kind = g.kind AND t.ext_id = g.title_ext_id"
+        const val WATCHLIST_TITLE = "JOIN title t ON t.playlist_id = w.playlist_id AND t.kind = w.kind AND t.ext_id = w.title_ext_id"
+        const val SHOW_RADIO = "show_radio"
+        /** A title row's card: its group, or itself before the first regroup. */
+        const val CARD_OF_T = "COALESCE(t.group_id, t.id)"
+        /** Rows read for Continue watching (a series has one per episode watched), and the cards it shows. */
+        const val CONTINUE_ROWS = 200
+        const val CONTINUE_CARDS = 20
+
+        /** A progress row from `c` at column `i`: title id, season, episode (0 and 0 for a movie), position, duration. */
+        fun progressOf(c: Cursor, i: Int): Progress {
+            val season = c.getInt(i + 1)
+            val number = c.getInt(i + 2)
+            val episode = season != 0 || number != 0
+            return Progress(c.getLong(i), season.takeIf { episode }, number.takeIf { episode }, c.getInt(i + 3), c.intOrNull(i + 4))
+        }
 
         fun title(c: Cursor) = Title(
             id = c.getLong(0),

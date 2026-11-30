@@ -5,6 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.wtv.app.data.Category
 import com.wtv.app.data.CategoryKind
 import com.wtv.app.data.Kind
+import com.wtv.app.data.LiveFilters
 import com.wtv.app.data.LocalCatalog
 import com.wtv.app.data.LocalDb
 import com.wtv.app.data.PlaylistKind
@@ -34,6 +35,16 @@ class LocalCatalogTest {
     @After fun close() = local.close()
 
     private fun setUp() {
+        refreshList()
+        db.execSQL("INSERT INTO tmdb_title (kind, tmdb_id, name_en, name_he, genre_ids, rating, poster, fetched_at) VALUES ('movie', 603, 'The Matrix', 'המטריקס', '28,878', 8.2, '/m.jpg', 0)")
+        db.execSQL("INSERT INTO tmdb_title (kind, tmdb_id, name_en, name_he, genre_ids, fetched_at) VALUES ('series', 1396, 'Breaking Bad', 'שובר שורות', '18', 0)")
+        db.execSQL("INSERT INTO tmdb_genre VALUES ('movie', 28, 'Action', 'אקשן'), ('movie', 878, 'Science Fiction', 'מדע בדיוני')")
+        db.execSQL("INSERT INTO person VALUES (6384, 'Keanu Reeves', '/k.jpg'), (9340, 'Lana Wachowski', NULL)")
+        db.execSQL("INSERT INTO credit VALUES ('movie', 603, 6384, 'actor', 'Neo', 0), ('movie', 603, 9340, 'director', NULL, 0), ('movie', 603, 9340, 'writer', NULL, 0)")
+    }
+
+    /** The provider's lists, as a refresh writes them, with the matches G1-5 would set. */
+    private fun refreshList() {
         local.refresh(
             playlist,
             listOf(
@@ -59,11 +70,6 @@ class LocalCatalogTest {
         )
         db.execSQL("UPDATE title SET tmdb_id = 603 WHERE ext_id IN (1, 2) AND kind = 'movie'")
         db.execSQL("UPDATE title SET tmdb_id = 1396 WHERE ext_id = 5")
-        db.execSQL("INSERT INTO tmdb_title (kind, tmdb_id, name_en, name_he, genre_ids, rating, poster, fetched_at) VALUES ('movie', 603, 'The Matrix', 'המטריקס', '28,878', 8.2, '/m.jpg', 0)")
-        db.execSQL("INSERT INTO tmdb_title (kind, tmdb_id, name_en, name_he, genre_ids, fetched_at) VALUES ('series', 1396, 'Breaking Bad', 'שובר שורות', '18', 0)")
-        db.execSQL("INSERT INTO tmdb_genre VALUES ('movie', 28, 'Action', 'אקשן'), ('movie', 878, 'Science Fiction', 'מדע בדיוני')")
-        db.execSQL("INSERT INTO person VALUES (6384, 'Keanu Reeves', '/k.jpg'), (9340, 'Lana Wachowski', NULL)")
-        db.execSQL("INSERT INTO credit VALUES ('movie', 603, 6384, 'actor', 'Neo', 0), ('movie', 603, 9340, 'director', NULL, 0), ('movie', 603, 9340, 'writer', NULL, 0)")
         local.regroup(playlist)
     }
 
@@ -147,6 +153,90 @@ class LocalCatalogTest {
         val before = catalog.page(Category(0, Kind.Movie, "All", null, null, all = true), Sort.Added, false, 0, 10).map { it.id to it.groupId }
         local.regroup(playlist)
         assertEquals(before, catalog.page(Category(0, Kind.Movie, "All", null, null, all = true), Sort.Added, false, 0, 10).map { it.id to it.groupId })
+    }
+
+    @Test
+    fun progressContinueWatchingAndWatchAgainAreTheDevicesAndOutliveARefresh() = runBlocking {
+        setUp()
+        val matrix = catalog.search("matrix", hebrew = false).single()
+        val fourK = catalog.copies(matrix).first { it.is4k }
+        // Watched on the 4K copy: the card shows it, and Continue watching has the card.
+        catalog.saveProgress(fourK.id, null, 600, 8000)
+        assertEquals(listOf(fourK.id to 600), catalog.progress(matrix).map { it.titleId to it.positionSecs })
+        assertEquals(listOf(matrix.id), catalog.continueWatching().map { it.title.id })
+
+        val series = catalog.search("breaking", hebrew = false).single()
+        local.replaceEpisodes(series.id, listOf(ProviderEpisode(500, 1, 1), ProviderEpisode(501, 1, 2)))
+        val e1 = catalog.episodes(series).first()
+        catalog.saveProgress(series.id, e1.id, 3000, 3000)
+        assertEquals(listOf(series.id, matrix.id), catalog.continueWatching().map { it.title.id })
+        assertEquals(1 to 1, catalog.progress(series).single().let { it.season to it.episode })
+        assertEquals("an episode with one after it is not watched to the end", emptyList<Long>(), catalog.finishedTitles(10, null).map { it.id })
+
+        // The movie finished: it leaves Continue watching and comes into Watch it again.
+        catalog.saveProgress(fourK.id, null, 7900, 8000)
+        assertEquals(listOf(series.id), catalog.continueWatching().map { it.title.id })
+        assertEquals(listOf(matrix.id), catalog.finishedTitles(10, Kind.Movie).map { it.id })
+
+        // Gone from the provider and back: the same progress.
+        local.refresh(playlist, emptyList(), emptyList(), emptyList())
+        assertEquals(emptyList<Long>(), catalog.continueWatching().map { it.title.id })
+        refreshList()
+        assertEquals(1, catalog.continueWatching().size)
+
+        // A series whose last episode is finished is watched again (the rows came back with new ids).
+        val series2 = catalog.search("breaking", hebrew = false).single()
+        val matrix2 = catalog.search("matrix", hebrew = false).single()
+        local.replaceEpisodes(series2.id, listOf(ProviderEpisode(500, 1, 1), ProviderEpisode(501, 1, 2)))
+        catalog.saveProgress(series2.id, catalog.episodes(series2).last().id, 3000, 3000)
+        assertEquals(listOf(series2.id, matrix2.id), catalog.finishedTitles(10, null).map { it.id })
+
+        // Before a regroup a new title is its own card.
+        db.execSQL("UPDATE title SET group_id = NULL WHERE id = ?", arrayOf(series2.id))
+        assertEquals(series2.id, catalog.continueWatching().first().title.id)
+        local.regroup(playlist)
+
+        catalog.clearProgress(catalog.progress(series2).map { it.titleId })
+        assertEquals(emptyList<Long>(), catalog.continueWatching().map { it.title.id })
+    }
+
+    @Test
+    fun watchlistFavouritesHiddenChannelsAndGroupsAndTheRadioSwitch() = runBlocking {
+        setUp()
+        val matrix = catalog.search("matrix", hebrew = false).single()
+        assertEquals(false, catalog.marks(matrix).onWatchlist)
+        catalog.setWatchlist(matrix, true)
+        assertEquals(true, catalog.marks(matrix).onWatchlist)
+        assertEquals(listOf(matrix.id), catalog.watchlist().map { it.id })
+        assertEquals(1, catalog.watchlistVersion)
+        catalog.setWatchlist(matrix, false)
+        assertEquals(emptyList<Long>(), catalog.watchlist().map { it.id })
+
+        // An entry made on a copy that is no longer the card: shown, marked and removed by the card.
+        db.execSQL("INSERT INTO watchlist SELECT playlist_id, kind, ext_id, 0 FROM title WHERE ext_id = 2 AND kind = 'movie'")
+        assertEquals(listOf(matrix.id), catalog.watchlist().map { it.id })
+        assertEquals(true, catalog.marks(matrix).onWatchlist)
+        catalog.setWatchlist(matrix, false)
+        assertEquals(emptyList<Long>(), catalog.watchlist().map { it.id })
+
+        val (ch1, ch2) = catalog.channels()
+        catalog.setFavorite(ch1.id, true)
+        catalog.setChannelHidden(ch2.id, true)
+        val sport = catalog.liveCategories().single { it.name == "Sport" }
+        catalog.setGroupHidden(sport.id, true)
+        catalog.setShowRadio(false)
+        assertEquals(setOf(ch1.id), catalog.favoriteChannels())
+        assertEquals(LiveFilters(setOf(ch2.id), setOf(sport.id), showRadio = false), catalog.liveFilters())
+
+        // After a refresh the rows keep their ids, and the marks are found by the provider's ids anyway.
+        refreshList()
+        assertEquals(setOf(ch1.id), catalog.favoriteChannels())
+        catalog.setFavorite(ch1.id, false)
+        catalog.setChannelHidden(ch2.id, false)
+        catalog.setGroupHidden(sport.id, false)
+        catalog.setShowRadio(true)
+        assertEquals(emptySet<Long>(), catalog.favoriteChannels())
+        assertEquals(LiveFilters(), catalog.liveFilters())
     }
 
     @Test
