@@ -174,10 +174,10 @@ measurements and the server and TV packages (P9-1 to P9-3) are in
 
 ## 5. Effect on WTV-public
 
-- G2-7 deletes the server's catalog copy. Desktop version 1 reads that copy, so
-  G2-7 waits until the desktop app no longer reads it. That is the general
+- G2-5 deletes the server's catalog copy. Desktop version 1 reads that copy, so
+  G2-5 waits until the desktop app no longer reads it. That is the general
   desktop version (section 6), which has no work packages yet.
-- G2-3 and G2-5 change the ranking and ratings calls. The desktop app moves
+- G2-1 and G2-3 change the ranking and ratings calls. The desktop app moves
   with them.
 
 ## 6. Later

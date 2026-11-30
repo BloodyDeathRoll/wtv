@@ -347,8 +347,8 @@ app's are D4-1 to D5-3 in `docs/PLAN-DESKTOP.md`.
 - **WTV-public** (`docs/PLAN-PUBLIC.md`). The long pause of Phase 7 needs each
   channel's archive days and the provider's timeshift address. The local
   catalog (G1-2, G1-3) keeps both for Xtream playlists. Channels of an M3U
-  playlist have no archive: they get the short pause, and the long pause of
-  Phase 8.
+  playlist have no archive: they get the pause kept on the device, up to an
+  hour (Phase 8).
 - **WTV-desktop** (`docs/PLAN-DESKTOP.md`). It gets two phases: Phase 4 for
   live pause and Phase 5 for the long pause without an archive. Its earlier
   work packages do not change.
