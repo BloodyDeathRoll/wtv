@@ -125,6 +125,116 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
         )
     }
 
+    /**
+     * Titles to send to the match function (G1-5), newest first: never asked, or asked long enough ago that the
+     * answer may have changed ([MATCHED_AGAIN_MS] for a match, [UNMATCHED_AGAIN_MS] for none). A series carries its
+     * episodes per season when they are stored here (an M3U lists them; an Xtream series' page stores them).
+     */
+    fun pendingMatches(playlistId: Long, now: Long = System.currentTimeMillis()): List<PendingMatch> = readableDatabase.rawQuery(
+        "SELECT t.id, t.kind, t.ext_id, t.name, t.year, t.provider_tmdb_id, t.cast_names, t.runtime_min, " +
+            "(SELECT group_concat(season || ':' || n) FROM (SELECT season, COUNT(*) AS n FROM episode WHERE title_id = t.id GROUP BY season)) " +
+            "FROM title t WHERE t.playlist_id = ? AND (t.match_tried_at IS NULL OR t.match_tried_at < CASE WHEN t.tmdb_id IS NULL THEN ? ELSE ? END) " +
+            "ORDER BY t.added_at DESC, t.id DESC",
+        arrayOf(playlistId.toString(), (now - UNMATCHED_AGAIN_MS).toString(), (now - MATCHED_AGAIN_MS).toString()),
+    ).use { c ->
+        buildList {
+            while (c.moveToNext()) {
+                add(
+                    PendingMatch(
+                        id = c.getLong(0),
+                        kind = if (c.getString(1) == Kind.Movie.db) Kind.Movie else Kind.Series,
+                        extId = c.getLong(2),
+                        name = c.getString(3),
+                        year = c.intOrNull(4),
+                        tmdbId = if (c.isNull(5)) null else c.getLong(5),
+                        castNames = c.getString(6),
+                        runtimeMin = c.intOrNull(7),
+                        episodeCounts = c.getString(8)?.split(',')?.associate { e -> e.substringBefore(':').toInt() to e.substringAfter(':').toInt() }.orEmpty(),
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * Writes the match function's answers in one transaction: each title's TMDB id (null when none was found) and the
+     * time it was asked, and the TMDB rows, people and credits of the ones found. Run [regroup] after: copies that now
+     * share a TMDB id become one card.
+     */
+    fun saveMatches(answers: List<Pair<Long, TmdbMatch?>>, genres: List<TmdbGenre>, now: Long = System.currentTimeMillis()) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val genre = db.compileStatement("INSERT OR REPLACE INTO tmdb_genre (kind, id, name_en, name_he) VALUES (?, ?, ?, ?)")
+            for (g in genres) {
+                genre.clearBindings()
+                genre.bindString(1, g.kind.db)
+                genre.bindLong(2, g.id.toLong())
+                genre.bindString(3, g.nameEn)
+                genre.text(4, g.nameHe)
+                genre.executeInsert()
+            }
+            val tmdb = db.compileStatement(
+                "INSERT OR REPLACE INTO tmdb_title (kind, tmdb_id, name_en, name_he, overview_en, overview_he, year, genre_ids, " +
+                    "certification, poster, backdrop, rating, original_language, runtime_min, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            val personUpdate = db.compileStatement("UPDATE person SET name = ?, profile = ? WHERE id = ?")
+            val personInsert = db.compileStatement("INSERT INTO person (name, profile, id) VALUES (?, ?, ?)")
+            val credit = db.compileStatement(
+                "INSERT OR IGNORE INTO credit (kind, tmdb_id, person_id, role, character, position) VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            val title = db.compileStatement("UPDATE title SET tmdb_id = ?, match_tried_at = ? WHERE id = ?")
+            val written = HashSet<Pair<Kind, Long>>()
+            for ((titleId, m) in answers) {
+                title.clearBindings()
+                title.long(1, m?.tmdbId)
+                title.bindLong(2, now)
+                title.bindLong(3, titleId)
+                title.executeUpdateDelete()
+                // Copies in one batch share a TMDB title: written once.
+                if (m == null || !written.add(m.kind to m.tmdbId)) continue
+                tmdb.clearBindings()
+                tmdb.bindString(1, m.kind.db)
+                tmdb.bindLong(2, m.tmdbId)
+                tmdb.text(3, m.nameEn)
+                tmdb.text(4, m.nameHe)
+                tmdb.text(5, m.overviewEn)
+                tmdb.text(6, m.overviewHe)
+                tmdb.long(7, m.year?.toLong())
+                tmdb.text(8, m.genreIds.joinToString(",").ifEmpty { null })
+                tmdb.text(9, m.certification)
+                tmdb.text(10, m.poster)
+                tmdb.text(11, m.backdrop)
+                if (m.rating == null) tmdb.bindNull(12) else tmdb.bindDouble(12, m.rating)
+                tmdb.text(13, m.originalLanguage)
+                tmdb.long(14, m.runtimeMin?.toLong())
+                tmdb.bindLong(15, now)
+                tmdb.executeInsert()
+                db.execSQL("DELETE FROM credit WHERE kind = ? AND tmdb_id = ?", arrayOf<Any>(m.kind.db, m.tmdbId))
+                m.credits.forEachIndexed { position, p ->
+                    for (s in listOf(personUpdate, personInsert)) {
+                        s.clearBindings()
+                        s.bindString(1, p.name)
+                        s.text(2, p.profile)
+                        s.bindLong(3, p.id)
+                    }
+                    if (personUpdate.executeUpdateDelete() == 0) personInsert.executeInsert()
+                    credit.clearBindings()
+                    credit.bindString(1, m.kind.db)
+                    credit.bindLong(2, m.tmdbId)
+                    credit.bindLong(3, p.id)
+                    credit.bindString(4, p.role)
+                    credit.text(5, p.character)
+                    credit.bindLong(6, position.toLong())
+                    credit.executeInsert()
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     /** Writes an M3U playlist (G1-7): its lists as [refresh] does, then each series' episodes, which the M3U lists too. */
     fun refreshM3u(playlistId: Long, m3u: M3uPlaylist, now: Long = System.currentTimeMillis()) {
         // One transaction: the two steps' own ones nest in it.
@@ -309,6 +419,12 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
     companion object {
         const val NAME = "wtv-local.db"
         const val VERSION = 1
+
+        /** A title matched is asked again after this: TMDB's text, images and cast change (the server reads them again after 30 days). */
+        const val MATCHED_AGAIN_MS = 30 * 24 * 60 * 60 * 1000L
+
+        /** A title with no match is asked again after this: TMDB may add it (the server searches again after 14 days). */
+        const val UNMATCHED_AGAIN_MS = 14 * 24 * 60 * 60 * 1000L
 
         /** Version 1 of the tables. Every provider row goes with its playlist; TMDB rows are shared and stay. */
         internal val SCHEMA = listOf(
@@ -551,6 +667,43 @@ data class ProviderChannel(
     val url: String? = null,
 )
 
+/** A title to match (G1-5). `episodeCounts`: episodes per season, as stored here; empty when none are. */
+data class PendingMatch(
+    val id: Long,
+    val kind: Kind,
+    val extId: Long,
+    val name: String,
+    val year: Int?,
+    val tmdbId: Long?,
+    val castNames: String?,
+    val runtimeMin: Int?,
+    val episodeCounts: Map<Int, Int>,
+)
+
+/** A title's TMDB data, as the match function answers it. `credits`: the cast in billing order, then the crew. */
+data class TmdbMatch(
+    val kind: Kind,
+    val tmdbId: Long,
+    val nameEn: String? = null,
+    val nameHe: String? = null,
+    val overviewEn: String? = null,
+    val overviewHe: String? = null,
+    val year: Int? = null,
+    val genreIds: List<Int> = emptyList(),
+    val certification: String? = null,
+    val poster: String? = null,
+    val backdrop: String? = null,
+    val rating: Double? = null,
+    val originalLanguage: String? = null,
+    val runtimeMin: Int? = null,
+    val credits: List<TmdbCredit> = emptyList(),
+)
+
+/** A person in a title's cast (role `actor`, with the character) or crew (`director`, `writer`, `creator`). */
+data class TmdbCredit(val id: Long, val name: String, val profile: String?, val role: String, val character: String? = null)
+
+data class TmdbGenre(val kind: Kind, val id: Int, val nameEn: String, val nameHe: String?)
+
 /** A series episode as the provider lists it. */
 data class ProviderEpisode(
     val extId: Long,
@@ -568,6 +721,8 @@ data class ProviderEpisode(
 private fun SQLiteStatement.text(i: Int, v: String?) = if (v == null) bindNull(i) else bindString(i, v)
 
 private fun SQLiteStatement.long(i: Int, v: Long?) = if (v == null) bindNull(i) else bindLong(i, v)
+
+private fun android.database.Cursor.intOrNull(i: Int): Int? = if (isNull(i)) null else getInt(i)
 
 private fun SQLiteDatabase.longQuery(sql: String, vararg args: Any): Long? =
     rawQuery(sql, args.map { it.toString() }.toTypedArray()).use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }

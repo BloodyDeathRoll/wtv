@@ -4,7 +4,8 @@
  * address and the shared cache bound what it costs; nothing per user is stored. The work is `server/src/match.ts`.
  *
  * POST { titles: [{ kind, name, year?, tmdb_id?, cast?, duration_secs?, season_ids?, episode_counts? }] } (at most 50)
- *   → { results: [data | null] }, one per title in order.
+ *   → { results: [data | null], genres: [{ kind, id, name_en, name_he }] }, one result per title in order; `genres`
+ *   names the ids in `tmdb_genre_ids` (TMDB's lists, filled by the sync's enrichment).
  *
  * Deployed with `--no-verify-jwt`: a TV without sign-in has no session to verify.
  */
@@ -29,6 +30,8 @@ const db = createDb({ url: env('SUPABASE_URL'), key: env('SUPABASE_SERVICE_ROLE_
 // Read on the first call: a missing secret answers 503 then, with its name in the log, not a function that cannot start.
 let tmdb: ReturnType<typeof createTmdb> | undefined
 let salt: string | undefined
+// TMDB's genre lists change about never: read once per instance.
+let genres: Row[] | undefined
 
 const list = (values: (string | number)[]) => `(${values.map(v => (typeof v === 'number' ? v : `"${v.replace(/["\\]/g, m => `\\${m}`)}"`)).join(',')})`
 
@@ -78,7 +81,9 @@ Deno.serve(async req => {
     const [allowed] = await db.rpc<boolean>('match_call', { p_address: await addressHash(req), p_limit: CALLS_PER_MINUTE })
     if (!allowed) return json({ error: 'too many calls; wait a minute' }, 429)
     tmdb ??= createTmdb(env('TMDB_API_KEY'))
-    return json({ results: await matchTitles(tmdb, store, titles) })
+    const results = await matchTitles(tmdb, store, titles)
+    genres ??= await db.select<Row>('genres', 'select=kind,id,name_en,name_he')
+    return json({ results, genres })
   } catch (err) {
     // TMDB or the database failed: the TV asks again later. The titles are not logged.
     console.error(`match failed: ${err instanceof Error ? err.message : String(err)}`)
