@@ -100,7 +100,8 @@ fun PosterGrid(
 
     // Null: Recommended, the user's WTW ranking (newest first without one). A playlist the user added has no
     // ranking (G1-10): newest first, and no Recommended chip.
-    var sort by rememberSaveable { mutableStateOf(if (app.ranks) null else Sort.Added) }
+    // Keyed on ranks: a sort saved under another source never carries Recommended (null) into a playlist.
+    var sort by rememberSaveable(app.ranks) { mutableStateOf(if (app.ranks || !sorts) null else Sort.Added) }
     val titles = remember(sort, hebrew) { mutableStateListOf<Title>() }
     // Rows received so far: the next offset. Not titles.size, which drops repeats.
     var fetched by remember(sort, hebrew) { mutableStateOf(0) }
