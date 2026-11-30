@@ -83,6 +83,18 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
         }
     }
 
+    /** When the playlist's lists were last written; null before the first refresh. */
+    fun refreshedAt(playlistId: Long): Long? = readableDatabase.longQuery("SELECT refreshed_at FROM playlist WHERE id = ?", playlistId)
+
+    /** A movie's details from its page: they fill what the list left empty, and a refresh keeps them. */
+    fun setMovieInfo(titleId: Long, info: MovieInfo) {
+        writableDatabase.execSQL(
+            "UPDATE title SET provider_tmdb_id = COALESCE(?, provider_tmdb_id), backdrop_url = COALESCE(?, backdrop_url), " +
+                "runtime_min = COALESCE(?, runtime_min) WHERE id = ?",
+            arrayOf<Any?>(info.tmdbId, info.backdropUrl, info.durationSecs?.let { (it + 30) / 60 }, titleId),
+        )
+    }
+
     /** Writes a series' episodes as the provider gave them when its page opened; the rest of its episodes go. */
     fun replaceEpisodes(titleId: Long, episodes: List<ProviderEpisode>) {
         val db = writableDatabase
@@ -152,7 +164,11 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
         val known = db.rawQuery("SELECT kind, ext_id, id FROM title WHERE playlist_id = ?", arrayOf(playlistId.toString())).use { c ->
             HashMap<Pair<String, Long>, Long>().apply { while (c.moveToNext()) put(c.getString(0) to c.getLong(1), c.getLong(2)) }
         }
-        val update = db.compileStatement("UPDATE title SET ${columns.joinToString { "$it = ?" }} WHERE id = ?")
+        // What a title's details added (G1-2: `setMovieInfo`) stays when the list has nothing for it.
+        val kept = setOf("backdrop_url", "runtime_min", "provider_tmdb_id")
+        val update = db.compileStatement(
+            "UPDATE title SET ${columns.joinToString { if (it in kept) "$it = COALESCE(?, $it)" else "$it = ?" }} WHERE id = ?",
+        )
         val insert = db.compileStatement(
             "INSERT INTO title (${columns.joinToString()}, playlist_id, kind, ext_id) VALUES (${List(columns.size + 3) { "?" }.joinToString()})",
         )
