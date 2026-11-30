@@ -39,25 +39,6 @@ android {
         buildConfigField("String", "GOOGLE_TV_CLIENT_SECRET", "\"${setting("GOOGLE_TV_CLIENT_SECRET")}\"")
     }
 
-    // Two apps from one code base: WTV (one provider through our server, with WTW) and the public player
-    // (any Xtream account or M3U link the user adds, kept on the device). PUBLIC picks the mode.
-    flavorDimensions += "app"
-    productFlavors {
-        create("wtv") {
-            dimension = "app"
-            buildConfigField("boolean", "PUBLIC", "false")
-        }
-        create("player") {
-            dimension = "app"
-            applicationId = "com.wtv.player"
-            buildConfigField("boolean", "PUBLIC", "true")
-            // No sign-in and no WTW: their keys are not shipped in this app.
-            for (name in listOf("WTW_SUPABASE_URL", "WTW_SUPABASE_KEY", "GOOGLE_TV_CLIENT_ID", "GOOGLE_TV_CLIENT_SECRET")) {
-                buildConfigField("String", name, "\"\"")
-            }
-        }
-    }
-
     // The release key lives outside the repo: WTV_KEYSTORE (absolute path),
     // WTV_KEYSTORE_PASSWORD and WTV_KEY_ALIAS in local.properties. Without it
     // the release build is unsigned and cannot be installed.
@@ -72,15 +53,49 @@ android {
             keyPassword = setting("WTV_KEYSTORE_PASSWORD")
         }
     }
+    // WTV Player has its own upload key: Play refuses an app's signing key (WTV's) as another app's upload key.
+    // WTV_PLAYER_KEYSTORE and WTV_PLAYER_KEYSTORE_PASSWORD, alias "upload".
+    val playerKeystore = setting("WTV_PLAYER_KEYSTORE")
+    if (playerKeystore.isNotBlank()) {
+        val store = file(playerKeystore)
+        require(store.exists()) { "WTV_PLAYER_KEYSTORE not found: $playerKeystore" }
+        signingConfigs.create("player") {
+            storeFile = store
+            storePassword = setting("WTV_PLAYER_KEYSTORE_PASSWORD")
+            keyAlias = "upload"
+            keyPassword = setting("WTV_PLAYER_KEYSTORE_PASSWORD")
+        }
+    }
 
+    // Two apps from one code base: WTV (one provider through our server, with WTW) and the public player
+    // (any Xtream account or M3U link the user adds, kept on the device). PUBLIC picks the mode.
+    flavorDimensions += "app"
+    productFlavors {
+        create("wtv") {
+            dimension = "app"
+            buildConfigField("boolean", "PUBLIC", "false")
+            signingConfig = signingConfigs.findByName("release")
+        }
+        create("player") {
+            dimension = "app"
+            applicationId = "com.wtv.player"
+            signingConfig = signingConfigs.findByName("player")
+            buildConfigField("boolean", "PUBLIC", "true")
+            // No sign-in and no WTW: their keys are not shipped in this app.
+            for (name in listOf("WTW_SUPABASE_URL", "WTW_SUPABASE_KEY", "GOOGLE_TV_CLIENT_ID", "GOOGLE_TV_CLIENT_SECRET")) {
+                buildConfigField("String", name, "\"\"")
+            }
+        }
+    }
+
+    // A release is signed with its app's (flavor's) key above; a build type's key would override it.
     buildTypes {
-        // Debug builds use the same key when it is present, so a test build installs
-        // over the Play or sideloaded app on a TV without uninstalling (and losing its data).
+        // Debug builds of both apps use WTV's key when it is present, so a test build installs over the Play or
+        // sideloaded WTV on a TV without uninstalling (and losing its data).
         debug {
             signingConfigs.findByName("release")?.let { signingConfig = it }
         }
         release {
-            signingConfig = signingConfigs.findByName("release")
             // Drops unused code, e.g. most of the Material icon set.
             isMinifyEnabled = true
             isShrinkResources = true
