@@ -125,11 +125,14 @@ import kotlinx.coroutines.delay
 fun LivePlayerScreen(
     channels: List<Channel>,
     start: Int,
-    login: ProviderLogin,
+    /** Null for an M3U playlist: its channels carry their own address, and have no guide or archive. */
+    login: ProviderLogin?,
     firstFocus: FocusRequester,
     /** Every channel the user can watch, for a number typed that is not in `channels`. */
     all: List<Channel> = channels,
 ) {
+    /** A channel's live stream: an M3U channel's own address, else made from the login. */
+    fun liveUrl(c: Channel): String = c.url ?: streamUrl(login!!, StreamKind.Live, c.extId, "ts")
     require(channels.isNotEmpty()) { "A live page needs at least one channel" }
     val context = LocalContext.current
     // The channels Left and Right move through: the group watched from, or all of them after a number jump outside it.
@@ -222,6 +225,7 @@ fun LivePlayerScreen(
     // `nearest`: a picture too new is replaced by the newest the archive surely holds, for a step back near live.
     fun shift(target: Long, nearest: Boolean = false): Boolean {
         if (channel.archiveDays == 0) return shiftToRecording(target)
+        if (login == null) return false
         val offset = providerClockOffset(guide) ?: return false
         val (raw, at) = edge
         val newest = System.currentTimeMillis() - ARCHIVE_LAG_MS
@@ -260,7 +264,7 @@ fun LivePlayerScreen(
         pending = null
         lineUs = 0L
         endedAt = null
-        val url = catchup?.let { timeshiftUrl(login, channel.extId, it) } ?: streamUrl(login, StreamKind.Live, channel.extId, "ts")
+        val url = catchup?.let { c -> login?.let { timeshiftUrl(it, channel.extId, c) } } ?: liveUrl(channel)
         clockOf.reset()
         player.setMediaItem(MediaItem.fromUri(url))
         player.prepare()
@@ -278,6 +282,7 @@ fun LivePlayerScreen(
         }
         panelLoading = true
         runCatching {
+            val login = login ?: error("no guide")
             when (kind) {
                 LivePanel.Earlier -> archive(http, login, channel.extId, System.currentTimeMillis() / 1000)
                 LivePanel.Guide -> shortEpg(http, login, channel.extId, limit = GUIDE_LIMIT)
@@ -318,7 +323,7 @@ fun LivePlayerScreen(
             guideFor = channel.id
         }
         // A nicety: without a guide the banner shows the channel only.
-        runCatching { shortEpg(http, login, channel.extId) }
+        runCatching { shortEpg(http, login ?: return@LaunchedEffect, channel.extId) }
             .onSuccess { guide = it }
             .onFailure {
                 // A fetch cancelled by a newer one is not a missing guide.
@@ -509,7 +514,7 @@ fun LivePlayerScreen(
                 behind = true
                 edge = rawUs(player.bufferedPosition)!! to System.currentTimeMillis()
                 player.playWhenReady = false
-                if (channel.archiveDays == 0) recording.start(streamUrl(login, StreamKind.Live, channel.extId, "ts"))
+                if (channel.archiveDays == 0) recording.start(liveUrl(channel))
             }
         }
         bannerAt++

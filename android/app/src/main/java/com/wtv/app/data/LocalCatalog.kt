@@ -29,10 +29,15 @@ class LocalCatalog(
     private val loadDetails: suspend (Title) -> Unit,
 ) : Catalog {
 
-    override suspend fun categories(kind: Kind): List<Category> = read(
-        "SELECT id, name FROM category WHERE playlist_id = ? AND kind = ? ORDER BY position",
+    override suspend fun categories(kind: Kind): List<Category> = categoryChoices(kind).filterNot { it.second }.map { it.first }
+
+    override suspend fun categoryChoices(kind: Kind): List<Pair<Category, Boolean>> = read(
+        "SELECT c.id, c.name, EXISTS (SELECT 1 FROM hidden_category h WHERE h.playlist_id = c.playlist_id AND h.kind = c.kind " +
+            "AND h.category_ext_id = c.ext_id) FROM category c WHERE c.playlist_id = ? AND c.kind = ? ORDER BY c.position",
         playlistId, kind.db,
-    ) { Category(it.getInt(0), kind, it.getString(1), null, null) }
+    ) { Category(it.getInt(0), kind, it.getString(1), null, null) to (it.getInt(2) == 1) }
+
+    override suspend fun setCategoryHidden(categoryId: Int, hidden: Boolean) = hide(categoryId, hidden, "kind <> 'live'")
 
     override suspend fun genreCategories(kind: Kind, hebrew: Boolean): List<Category> =
         genres().filterKeys { it.first == kind }
@@ -140,14 +145,14 @@ class LocalCatalog(
         runCatching { loadDetails(series) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
         val episodes = read(
             "SELECT e.id, e.ext_id, e.container_ext, e.season, e.number, te.name_en, te.name_he, te.overview_en, te.overview_he, e.plot, " +
-                "e.duration_secs, te.still, e.image_url, e.name FROM episode e JOIN title t ON t.id = e.title_id " +
+                "e.duration_secs, te.still, e.image_url, e.name, e.url FROM episode e JOIN title t ON t.id = e.title_id " +
                 "LEFT JOIN tmdb_episode te ON te.series_tmdb_id = t.tmdb_id AND te.season = e.season AND te.number = e.number " +
                 "WHERE e.title_id = ? ORDER BY e.season, e.number, e.id",
             series.id,
         ) {
             Episode(
                 it.getLong(0), it.getLong(1), it.text(2), it.getInt(3), it.getInt(4), it.text(5), it.text(6), it.text(7), it.text(8), it.text(9),
-                it.intOrNull(10), it.text(11), it.text(12), it.text(13),
+                it.intOrNull(10), it.text(11), it.text(12), it.text(13), it.text(14),
             )
         }
         return oneEach(episodes, series.name)
@@ -157,9 +162,9 @@ class LocalCatalog(
         if (title.kind == Kind.Movie) runCatching { loadDetails(title) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
         return read(
             "SELECT t.id, t.ext_id, t.container_ext, EXISTS (SELECT 1 FROM title_category tc JOIN category c ON c.id = tc.category_id " +
-                "WHERE tc.title_id = t.id AND c.name LIKE '%4K%') FROM title t WHERE t.group_id = ? ORDER BY t.id",
+                "WHERE tc.title_id = t.id AND c.name LIKE '%4K%'), t.url FROM title t WHERE t.group_id = ? ORDER BY t.id",
             title.groupId ?: title.id,
-        ) { Copy(it.getLong(0), it.getLong(1), it.text(2), it.getInt(3) == 1) }
+        ) { Copy(it.getLong(0), it.getLong(1), it.text(2), it.getInt(3) == 1, it.text(4)) }
             .ifEmpty { listOf(title.asCopy()) }
             .sortedByDescending { it.is4k }
     }
@@ -175,9 +180,9 @@ class LocalCatalog(
             playlistId,
         ) { it.getLong(0) to it.getInt(1) }.groupBy({ it.first }, { it.second })
         return read(
-            "SELECT id, ext_id, name, num, logo_url, archive_days, is_radio FROM channel WHERE playlist_id = ? ORDER BY num IS NULL, num, id",
+            "SELECT id, ext_id, name, num, logo_url, archive_days, is_radio, url FROM channel WHERE playlist_id = ? ORDER BY num IS NULL, num, id",
             playlistId,
-        ) { Channel(it.getLong(0), it.getLong(1), it.getString(2), it.intOrNull(3), it.text(4), it.getInt(5), it.getInt(6) == 1, categories[it.getLong(0)].orEmpty()) }
+        ) { Channel(it.getLong(0), it.getLong(1), it.getString(2), it.intOrNull(3), it.text(4), it.getInt(5), it.getInt(6) == 1, categories[it.getLong(0)].orEmpty(), it.text(7)) }
     }
 
     // ── The user's data (G1-6): keyed by the provider's ids, so it outlives a title that leaves the list ──
@@ -290,9 +295,12 @@ class LocalCatalog(
 
     override suspend fun setChannelHidden(channelId: Long, hidden: Boolean) = channelMark("hidden_channel", channelId, hidden)
 
-    override suspend fun setGroupHidden(categoryId: Int, hidden: Boolean) = write {
+    override suspend fun setGroupHidden(categoryId: Int, hidden: Boolean) = hide(categoryId, hidden, "kind = 'live'")
+
+    /** A category hidden by its provider id, so it stays hidden across refreshes. `kinds`: which kinds this call may hide. */
+    private suspend fun hide(categoryId: Int, hidden: Boolean, kinds: String) = write {
         if (hidden) {
-            it.execSQL("INSERT OR IGNORE INTO hidden_category SELECT playlist_id, kind, ext_id FROM category WHERE id = ? AND kind = 'live'", arrayOf<Any?>(categoryId))
+            it.execSQL("INSERT OR IGNORE INTO hidden_category SELECT playlist_id, kind, ext_id FROM category WHERE id = ? AND $kinds", arrayOf<Any?>(categoryId))
         } else {
             it.execSQL(
                 "DELETE FROM hidden_category WHERE EXISTS (SELECT 1 FROM category c WHERE c.id = ? AND c.playlist_id = hidden_category.playlist_id " +

@@ -156,4 +156,19 @@
     <string name="live_no_channel">No channel %1$d</string>
     <string name="live_channels">Channels</string>
     <string name="wtw_match">%1$d%% match</string>
+    <string name="add_playlist">Add playlist</string>
+    <string name="add_playlist_welcome">Add your IPTV provider: an Xtream account or an M3U link. It is kept on this TV only.</string>
+    <string name="playlist_xtream">Xtream account</string>
+    <string name="playlist_m3u">M3U link</string>
+    <string name="playlist_name">Name</string>
+    <string name="playlist_link">Link</string>
+    <string name="add">Add</string>
+    <string name="playlist_adding">Reading the playlist… this can take a minute</string>
+    <string name="playlist_failed">Could not add it: %1$s</string>
+    <string name="setting_playlists">Playlists</string>
+    <string name="playlist_wtv">WTV catalog</string>
+    <string name="delete_playlist">Delete playlist</string>
+    <string name="delete_playlist_confirm">Delete it and its watch history?</string>
+    <string name="setting_categories">Categories</string>
+    <string name="setting_categories_hint">A category that is not selected is hidden from Home and the category lists.</string>
 </resources>

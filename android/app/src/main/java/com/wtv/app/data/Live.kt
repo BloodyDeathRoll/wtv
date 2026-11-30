@@ -12,6 +12,8 @@ data class Channel(
     val archiveDays: Int,
     val isRadio: Boolean,
     val categoryIds: List<Int>,
+    /** An M3U channel's own stream address (G1-8); null when it is made from the login. */
+    val url: String? = null,
 )
 
 data class LiveCategory(val id: Int, val name: String, val nameEn: String?, val nameHe: String?) {

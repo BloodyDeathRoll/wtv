@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import com.wtv.app.ui.components.ChoiceChip
+import com.wtv.app.data.Source
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.wtv.app.AppLanguage
@@ -76,13 +77,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Settings: the app language, the Google account, Live TV (radio switch,
- * hidden channels and groups) and the provider login. `providerFirst` opens the page on the login (Play
- * sends the user here when there is none).
+ * Settings: the app language, the playlists (G1-8), the Google account, the active playlist's categories, Live TV
+ * (radio switch, hidden channels and groups) and, in today's mode, the provider login. `providerFirst` opens the page
+ * on the login (Play sends the user here when there is none).
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun SettingsScreen(firstFocus: FocusRequester, providerFirst: Boolean = false) {
+fun SettingsScreen(firstFocus: FocusRequester, providerFirst: Boolean = false, onAddPlaylist: () -> Unit = {}) {
+    val server = (LocalContext.current.applicationContext as WtvApplication).source == Source.Server
     val context = LocalContext.current
     val current = remember { AppLanguage.current(context) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 88.dp, top = 48.dp, bottom = 48.dp)) {
@@ -118,12 +120,17 @@ fun SettingsScreen(firstFocus: FocusRequester, providerFirst: Boolean = false) {
             }
         }
         Spacer(Modifier.height(32.dp))
+        PlaylistsSection(onAddPlaylist)
+        Spacer(Modifier.height(32.dp))
         AccountSection()
         Spacer(Modifier.height(32.dp))
+        CategoriesSection()
         LiveSection()
         Spacer(Modifier.height(32.dp))
-        ProviderSection(focus = if (providerFirst) firstFocus else null)
-        Spacer(Modifier.height(32.dp))
+        if (server) {
+            ProviderSection(focus = if (providerFirst) firstFocus else null)
+            Spacer(Modifier.height(32.dp))
+        }
         AboutSection()
     }
 }
@@ -446,7 +453,7 @@ private fun ProviderSection(focus: FocusRequester?) {
 
 /** A labelled one-line text field; the TV keyboard opens on it. */
 @Composable
-private fun SettingField(label: String, value: String, onChange: (String) -> Unit, focus: FocusRequester? = null, secret: Boolean = false) {
+internal fun SettingField(label: String, value: String, onChange: (String) -> Unit, focus: FocusRequester? = null, secret: Boolean = false) {
     var focused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     Row(verticalAlignment = Alignment.CenterVertically) {

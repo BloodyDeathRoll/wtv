@@ -14,7 +14,7 @@ import kotlinx.coroutines.sync.withPermit
  * cards already answered within the server's 12 hours come with their titles
  * (`Title.match`). Call from the main thread.
  */
-class WtwScores(private val catalog: Catalog, private val wtw: Session, private val scope: CoroutineScope) {
+class WtwScores(private val catalog: () -> Catalog, private val wtw: Session, private val scope: CoroutineScope) {
     private val known = mutableStateMapOf<Long, Int?>()
     private val asked = HashSet<Long>()
     private val calls = Semaphore(PARALLEL_CALLS)
@@ -38,7 +38,7 @@ class WtwScores(private val catalog: Catalog, private val wtw: Session, private 
                     // Answers for an account switched away from meanwhile are dropped.
                     if (account != email) return@withPermit
                     try {
-                        val answers = catalog.wtwScores(wtw.token(minSeconds = TOKEN_MIN_SECONDS), chunk)
+                        val answers = catalog().wtwScores(wtw.token(minSeconds = TOKEN_MIN_SECONDS), chunk)
                         if (account == email) known.putAll(answers)
                     } catch (e: CancellationException) {
                         throw e

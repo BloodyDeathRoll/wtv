@@ -2,11 +2,13 @@ package com.wtv.app.player
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -26,8 +28,7 @@ data class ProviderLogin(val server: String, val user: String, val password: Str
 
         fun load(context: Context): ProviderLogin? {
             val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return null
-            val json = runCatching { JSONObject(decrypt(stored)) }.getOrNull() ?: return null
-            return ProviderLogin(json.optString("server"), json.optString("user"), json.optString("password"))
+            return unseal(stored)?.let(::fromJson)
         }
 
         /**
@@ -36,13 +37,31 @@ data class ProviderLogin(val server: String, val user: String, val password: Str
          * protected is unreadable anyway.
          */
         fun save(context: Context, login: ProviderLogin): Boolean {
-            val json = JSONObject().put("server", login.server.trim()).put("user", login.user.trim()).put("password", login.password).toString()
-            val sealed = runCatching { encrypt(json) }.recoverCatching {
-                KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
-                encrypt(json)
-            }.getOrNull() ?: return false
+            val sealed = seal(login.json()) ?: return false
             return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, sealed).commit()
         }
+
+        /** The login as sealed text, as [seal] takes it. */
+        fun ProviderLogin.json(): String =
+            JSONObject().put("server", server.trim()).put("user", user.trim()).put("password", password).toString()
+
+        fun fromJson(text: String): ProviderLogin? = runCatching { JSONObject(text) }.getOrNull()
+            ?.let { ProviderLogin(it.optString("server"), it.optString("user"), it.optString("password")) }
+
+        /**
+         * `plain` encrypted with the keystore key; null if the keystore failed. A playlist's login (G1-8) is sealed
+         * the same way as this one, so the key is replaced only when it no longer works at all (invalidated): replacing
+         * it makes every login sealed with it unreadable. Any other failure is tried once more.
+         */
+        fun seal(plain: String): String? = runCatching { encrypt(plain) }.recoverCatching { e ->
+            if (e is KeyPermanentlyInvalidatedException || e is UnrecoverableKeyException) {
+                KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
+            }
+            encrypt(plain)
+        }.getOrNull()
+
+        /** What [seal] sealed; null when it cannot be read (the key was replaced). */
+        fun unseal(stored: String): String? = runCatching { decrypt(stored) }.getOrNull()
 
         private fun key(): SecretKey {
             val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
