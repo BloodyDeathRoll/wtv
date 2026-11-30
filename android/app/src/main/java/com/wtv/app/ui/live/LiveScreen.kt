@@ -61,7 +61,6 @@ import com.wtv.app.data.allShown
 import com.wtv.app.data.channelByNumber
 import com.wtv.app.data.liveGroups
 import com.wtv.app.player.OnNow
-import com.wtv.app.player.ProviderLogin
 import com.wtv.app.ui.browse.isHebrew
 import com.wtv.app.ui.components.ChannelCard
 import com.wtv.app.ui.components.MENU_WIDTH
@@ -91,7 +90,7 @@ fun LiveScreen(firstFocus: FocusRequester, up: FocusRequester, onWatch: (List<Ch
     val app = context.applicationContext as WtvApplication
     val catalog = app.catalog
     // For what is on now on each card; without a login the cards show the channel only.
-    val providerLogin = remember { ProviderLogin.load(context)?.takeIf { it.isComplete } }
+    val providerLogin = remember { app.providerLogin() }
     val hebrew = isHebrew()
     val scope = rememberCoroutineScope()
     var attempt by remember { mutableIntStateOf(0) }

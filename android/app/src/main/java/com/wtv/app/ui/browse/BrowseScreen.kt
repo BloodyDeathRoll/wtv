@@ -118,8 +118,8 @@ fun BrowseScreen(
     val app = LocalContext.current.applicationContext as WtvApplication
     val catalog = app.catalog
     val hebrew = isHebrew()
-    // Whose rows these are: another language or account never sees them.
-    val owner = listOf(hebrew, wtwEmail, app.session.email)
+    // Whose rows these are: another language, account or playlist never sees them.
+    val owner = listOf(hebrew, wtwEmail, app.session.email, app.source)
     val continueLabel = stringResource(R.string.row_continue)
     val seasonEpisode = stringResource(R.string.season_episode)
     // Null until loaded: Home shows its rows once this is in too, so the row does not

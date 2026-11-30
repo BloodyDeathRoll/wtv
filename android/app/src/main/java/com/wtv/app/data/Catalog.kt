@@ -111,6 +111,8 @@ data class Episode(
     val providerImage: String?,
     /** The provider's own name, "Series - S01E01 - …"; tells this series' episodes from others filed under it. */
     val providerName: String? = null,
+    /** An M3U entry's own stream address (G1-8); null when it is made from the login. */
+    val url: String? = null,
 ) {
     /**
      * Null when there is no real name: the page writes "Episode 3" in the
@@ -128,7 +130,8 @@ data class Episode(
 }
 
 /** One provider copy of a title; Play chooses among them. */
-data class Copy(val id: Long, val extId: Long, val containerExt: String?, val is4k: Boolean)
+/** `url`: an M3U entry's own stream address (G1-8); null when it is made from the login. */
+data class Copy(val id: Long, val extId: Long, val containerExt: String?, val is4k: Boolean, val url: String? = null)
 
 data class Genre(val nameEn: String, val nameHe: String?) {
     fun label(hebrew: Boolean): String = (if (hebrew) nameHe else null) ?: nameEn
@@ -268,6 +271,14 @@ interface Catalog {
     suspend fun setChannelHidden(channelId: Long, hidden: Boolean)
 
     suspend fun setGroupHidden(categoryId: Int, hidden: Boolean)
+
+    /**
+     * Every provider category of [kind], hidden or not, for Settings (G1-8). A hidden one is left out of [categories]
+     * and the rows. Empty where categories cannot be hidden (today's mode).
+     */
+    suspend fun categoryChoices(kind: Kind): List<Pair<Category, Boolean>> = emptyList()
+
+    suspend fun setCategoryHidden(categoryId: Int, hidden: Boolean) = Unit
 
     suspend fun setShowRadio(show: Boolean)
 

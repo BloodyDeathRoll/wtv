@@ -14,6 +14,10 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Rule
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
+import com.wtv.app.data.LocalDb
+import com.wtv.app.data.Playlists
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -24,7 +28,18 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class NavigationTest {
-    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+    val rule = createAndroidComposeRule<MainActivity>()
+
+    /** Today's mode (G1-8): a fresh install opens on Add playlist, without the tabs these tests drive. The device's own choice is put back after. */
+    @get:Rule val chain: RuleChain = RuleChain.outerRule(object : ExternalResource() {
+        private var before: String? = null
+        private fun <T> db(block: (LocalDb) -> T) = LocalDb(InstrumentationRegistry.getInstrumentation().targetContext).use(block)
+        override fun before() = db {
+            before = it.setting(Playlists.ACTIVE)
+            it.setSetting(Playlists.ACTIVE, Playlists.SERVER)
+        }
+        override fun after() = db { it.setSetting(Playlists.ACTIVE, before) }
+    }).around(rule)
 
     private fun text(id: Int) = rule.activity.getString(id)
 

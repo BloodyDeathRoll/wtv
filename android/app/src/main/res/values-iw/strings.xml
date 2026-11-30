@@ -155,4 +155,19 @@
     <string name="live_no_channel">אין ערוץ %1$d</string>
     <string name="live_channels">ערוצים</string>
     <string name="wtw_match">%1$d%% התאמה</string>
+    <string name="add_playlist">הוספת פלייליסט</string>
+    <string name="add_playlist_welcome">הוסיפו את ספק ה-IPTV שלכם: חשבון Xtream או קישור M3U. הפרטים נשמרים בטלוויזיה הזאת בלבד.</string>
+    <string name="playlist_xtream">חשבון Xtream</string>
+    <string name="playlist_m3u">קישור M3U</string>
+    <string name="playlist_name">שם</string>
+    <string name="playlist_link">קישור</string>
+    <string name="add">הוספה</string>
+    <string name="playlist_adding">קורא את הפלייליסט… זה יכול לקחת דקה</string>
+    <string name="playlist_failed">לא ניתן להוסיף: %1$s</string>
+    <string name="setting_playlists">פלייליסטים</string>
+    <string name="playlist_wtv">הקטלוג של WTV</string>
+    <string name="delete_playlist">מחיקת הפלייליסט</string>
+    <string name="delete_playlist_confirm">למחוק אותו ואת היסטוריית הצפייה שלו?</string>
+    <string name="setting_categories">קטגוריות</string>
+    <string name="setting_categories_hint">קטגוריה שלא נבחרה מוסתרת מהבית ומרשימות הקטגוריות.</string>
 </resources>

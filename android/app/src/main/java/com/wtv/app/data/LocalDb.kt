@@ -44,6 +44,22 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
             },
         )
 
+    /** The saved playlists, oldest first. */
+    fun playlists(): List<SavedPlaylist> = readableDatabase.rawQuery("SELECT id, kind, name FROM playlist ORDER BY id", null).use { c ->
+        buildList { while (c.moveToNext()) add(SavedPlaylist(c.getLong(0), PlaylistKind.entries.first { it.db == c.getString(1) }, c.getString(2))) }
+    }
+
+    /** A playlist's sealed login, as [addPlaylist] stored it; null when there is no such playlist. */
+    fun sealedLogin(playlistId: Long): String? =
+        readableDatabase.rawQuery("SELECT login FROM playlist WHERE id = ?", arrayOf(playlistId.toString())).use { if (it.moveToFirst()) it.getString(0) else null }
+
+    fun setting(key: String): String? =
+        readableDatabase.rawQuery("SELECT value FROM setting WHERE key = ?", arrayOf(key)).use { if (it.moveToFirst()) it.getString(0) else null }
+
+    fun setSetting(key: String, value: String?) {
+        writableDatabase.execSQL("INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)", arrayOf<Any?>(key, value))
+    }
+
     /** Deletes a playlist, and with it its catalog and the user's data for it. TMDB rows stay: they are shared. */
     fun deletePlaylist(id: Long) {
         writableDatabase.delete("playlist", "id = ?", arrayOf(id.toString()))
@@ -626,6 +642,8 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
 }
 
 enum class PlaylistKind(val db: String) { Xtream("xtream"), M3u("m3u") }
+
+data class SavedPlaylist(val id: Long, val kind: PlaylistKind, val name: String)
 
 enum class CategoryKind(val db: String) { Movie("movie"), Series("series"), Live("live") }
 

@@ -80,7 +80,9 @@ import com.wtv.app.ui.person.PersonScreen
 import com.wtv.app.ui.person.TitlesPage
 import com.wtv.app.ui.search.SearchScope
 import com.wtv.app.ui.search.SearchScreen
+import com.wtv.app.ui.settings.AddPlaylistScreen
 import com.wtv.app.ui.settings.SettingsScreen
+import com.wtv.app.data.Source
 import com.wtv.app.ui.theme.WtvColors
 import com.wtv.app.ui.title.TitleScreen
 import kotlinx.coroutines.launch
@@ -136,8 +138,13 @@ private sealed interface Page {
         override val id get() = "settings"
     }
 
+    /** Settings → Add playlist (G1-8). */
+    data object AddPlaylist : Page {
+        override val id get() = "add-playlist"
+    }
+
     /** Live TV, full screen: `channels` is the group it was opened from, for channel up / down. */
-    data class Live(val channels: List<Channel>, val index: Int, val login: ProviderLogin, val all: List<Channel> = channels) : Page {
+    data class Live(val channels: List<Channel>, val index: Int, val login: ProviderLogin?, val all: List<Channel> = channels) : Page {
         override val id get() = "live"
     }
 
@@ -178,6 +185,14 @@ private class Entry(val page: Page) {
  */
 @Composable
 fun WtvApp() {
+    // First run (G1-8): no playlist yet, and no login for today's catalog. The app opens on Add playlist alone.
+    val firstRun = (LocalContext.current.applicationContext as WtvApplication).let { app -> remember { app.catalog; app.source == Source.None } }
+    if (firstRun) {
+        val first = remember { FocusRequester() }
+        Box(Modifier.fillMaxSize().background(WtvColors.Background)) { AddPlaylistScreen(first, firstRun = true) }
+        LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+        return
+    }
     var section by rememberSaveable { mutableStateOf(Section.Home) }
     // Pages opened over the section (grid, title, person), in order; Back pops one.
     val stack = remember { mutableStateListOf<Entry>() }
@@ -216,23 +231,25 @@ fun WtvApp() {
     val hebrew = isHebrew()
     val seasonEpisode = stringResource(R.string.season_episode)
     val noLogin = stringResource(R.string.provider_missing)
-    // Play: the stream needs the provider login; without one, Settings opens on it.
+    val app = context.applicationContext as WtvApplication
+    // Play: an M3U entry has its own address (`url`); else the stream needs the provider login, and without one
+    // Settings opens on it.
     fun play(
         kind: StreamKind, titleId: Long, episodeId: Long?, extId: Long, containerExt: String?, title: String, startSecs: Int,
-        series: String? = null, episodes: List<Episode> = emptyList(),
+        series: String? = null, episodes: List<Episode> = emptyList(), url: String? = null,
     ) {
-        val login = ProviderLogin.load(context)
-        if (login == null || !login.isComplete) {
+        val stream = url ?: app.providerLogin()?.let { streamUrl(it, kind, extId, containerExt) }
+        if (stream == null) {
             Toast.makeText(context, noLogin, Toast.LENGTH_LONG).show()
             open(Page.Settings(providerFirst = true))
         } else {
-            open(Page.Player(streamUrl(login, kind, extId, containerExt), title, titleId, episodeId, startSecs, series, episodes))
+            open(Page.Player(stream, title, titleId, episodeId, startSecs, series, episodes))
         }
     }
     /** `all`: every channel the user can watch, for a number typed that is not in `channels`. */
     fun watch(channels: List<Channel>, index: Int, all: List<Channel> = channels) {
-        val login = ProviderLogin.load(context)?.takeIf { it.isComplete }
-        if (login == null) {
+        val login = app.providerLogin()
+        if (login == null && channels.getOrNull(index)?.url == null) {
             Toast.makeText(context, noLogin, Toast.LENGTH_LONG).show()
             open(Page.Settings(providerFirst = true))
         } else {
@@ -242,13 +259,12 @@ fun WtvApp() {
     fun episodeTitle(series: String, e: Episode) = "$series · ${seasonEpisode.format(e.season, e.number)}"
     // Another episode (the next, the previous) replaces the player on top: Back still returns to the series page.
     fun playEpisode(p: Page.Player, e: Episode) {
-        val login = ProviderLogin.load(context)?.takeIf { it.isComplete }
-        if (login == null) {
+        val url = e.url ?: app.providerLogin()?.let { streamUrl(it, StreamKind.Episode, e.extId, e.containerExt) }
+        if (url == null) {
             Toast.makeText(context, noLogin, Toast.LENGTH_LONG).show()
             stack[stack.lastIndex] = Entry(Page.Settings(providerFirst = true))
             return
         }
-        val url = streamUrl(login, StreamKind.Episode, e.extId, e.containerExt)
         stack[stack.lastIndex] = Entry(p.copy(url = url, title = episodeTitle(p.series.orEmpty(), e), episodeId = e.id, startSecs = 0))
     }
 
@@ -419,10 +435,10 @@ fun WtvApp() {
                                 autoPlay = p.autoPlay,
                                 play = entry.first,
                                 progressVersion = progressVersion,
-                                onPlay = { copy, start -> play(StreamKind.Movie, copy.id, null, copy.extId, copy.containerExt, p.title.displayName(hebrew), start) },
+                                onPlay = { copy, start -> play(StreamKind.Movie, copy.id, null, copy.extId, copy.containerExt, p.title.displayName(hebrew), start, url = copy.url) },
                                 onPlayEpisode = { e, start, episodes ->
                                     val series = p.title.displayName(hebrew)
-                                    play(StreamKind.Episode, p.title.id, e.id, e.extId, e.containerExt, episodeTitle(series, e), start, series, episodes)
+                                    play(StreamKind.Episode, p.title.id, e.id, e.extId, e.containerExt, episodeTitle(series, e), start, series, episodes, url = e.url)
                                 },
                                 onPerson = { open(Page.Person(it)) },
                                 onOpen = { open(Page.TitlePage(it)) },
@@ -441,7 +457,8 @@ fun WtvApp() {
                             Page.Watchlist -> TitlesPage(catalog.watchlistVersion, { catalog.watchlist() }, entry.first, onOpen = { open(Page.TitlePage(it)) }, kinds = true) {
                                 Text(stringResource(R.string.rail_watchlist), style = MaterialTheme.typography.displayMedium, color = WtvColors.TextPrimary)
                             }
-                            is Page.Settings -> SettingsScreen(firstFocus = entry.first, providerFirst = p.providerFirst)
+                            is Page.Settings -> SettingsScreen(firstFocus = entry.first, providerFirst = p.providerFirst, onAddPlaylist = { open(Page.AddPlaylist) })
+                            Page.AddPlaylist -> AddPlaylistScreen(entry.first, firstRun = false)
                             is Page.Live -> LivePlayerScreen(p.channels, p.index, p.login, firstFocus = entry.first, all = p.all)
                             is Page.Player -> PlayerScreen(
                                 p.url,
