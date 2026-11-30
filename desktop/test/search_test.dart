@@ -138,6 +138,22 @@ void main() {
     expect(searches(), hasLength(2));
   });
 
+  testWidgets("the field takes the direction of the text typed, as on the TV; empty, the layout's", (tester) async {
+    await search(tester);
+    TextDirection? direction() => tester.widget<TextField>(find.byType(TextField)).textDirection;
+    expect(direction(), isNull);
+    await tester.enterText(find.byType(TextField), 'ma');
+    await tester.pump();
+    expect(direction(), TextDirection.ltr);
+    await tester.enterText(find.byType(TextField), 'מה');
+    await tester.pump();
+    expect(direction(), TextDirection.rtl);
+    await tester.enterText(find.byType(TextField), '2024');
+    await tester.pump();
+    expect(direction(), isNull);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('suggestions under the field: two actors, then titles with their year; Down reaches them, and picking one opens it', (tester) async {
     await search(tester);
     await type(tester, 'ma');

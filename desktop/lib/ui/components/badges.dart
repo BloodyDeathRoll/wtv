@@ -22,12 +22,15 @@ class ContentText extends StatelessWidget {
     maxLines: maxLines,
     textAlign: textAlign,
     overflow: maxLines == null ? null : TextOverflow.ellipsis,
-    // A text with no letters (a year) keeps the layout's direction.
-    textDirection: intl.Bidi.hasAnyRtl(text) || intl.Bidi.hasAnyLtr(text)
-        ? (intl.Bidi.startsWithRtl(text) ? TextDirection.rtl : TextDirection.ltr)
-        : null,
+    textDirection: contentDirection(text),
   );
 }
+
+/// The direction of `text` itself, by its first letter; null (the layout's)
+/// for a text with no letters, such as a year or an empty field.
+TextDirection? contentDirection(String text) => intl.Bidi.hasAnyRtl(text) || intl.Bidi.hasAnyLtr(text)
+    ? (intl.Bidi.startsWithRtl(text) ? TextDirection.rtl : TextDirection.ltr)
+    : null;
 
 Widget _box(Color color, double radius, EdgeInsets padding, Widget child) => DecoratedBox(
   decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(radius)),

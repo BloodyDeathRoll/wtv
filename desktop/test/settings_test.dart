@@ -146,6 +146,8 @@ void main() {
     await tester.pump();
     expect(find.text(en.providerIncomplete), findsNothing);
     expect(tester.widget<TextField>(field(en.providerPassword)).obscureText, isTrue);
+    // As on the TV: a field takes the direction of its text; a hidden password, the layout's.
+    expect(tester.widget<TextField>(field(en.providerPassword)).textDirection, isNull);
     await click(tester, find.text(en.save));
 
     // Server and user name are trimmed, the password is kept as typed.
