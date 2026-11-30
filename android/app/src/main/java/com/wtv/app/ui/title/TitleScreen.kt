@@ -123,7 +123,8 @@ fun TitleScreen(
     /** Saved positions were removed: the pages showing them reload. */
     onProgressCleared: () -> Unit,
 ) {
-    val catalog = (LocalContext.current.applicationContext as WtvApplication).catalog
+    val app = LocalContext.current.applicationContext as WtvApplication
+    val catalog = app.catalog
     val hebrew = isHebrew()
     // Cast, copies and genres are extras: the page shows without them.
     val extras by produceState(Extras(emptyList(), emptyList(), emptyMap(), loaded = false), title.id) {
@@ -311,26 +312,28 @@ fun TitleScreen(
                                 )
                             }
                             ActionIcon(Icons.Outlined.Info, stringResource(R.string.more_info), onClick = { info = true })
-                            // The ratings stand apart from the title's actions.
-                            ActionDivider()
-                            ActionIcon(
-                                if (marks.rating == Rating.Love) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                stringResource(R.string.rate_love),
-                                onClick = { rate(Rating.Love) },
-                                selected = marks.rating == Rating.Love,
-                            )
-                            ActionIcon(
-                                if (marks.rating == Rating.Like) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                                stringResource(R.string.rate_like),
-                                onClick = { rate(Rating.Like) },
-                                selected = marks.rating == Rating.Like,
-                            )
-                            ActionIcon(
-                                if (marks.rating == Rating.Dislike) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
-                                stringResource(R.string.rate_dislike),
-                                onClick = { rate(Rating.Dislike) },
-                                selected = marks.rating == Rating.Dislike,
-                            )
+                            // The ratings stand apart from the title's actions. Only where WTW ranks the catalog (G1-10).
+                            if (app.ranks) {
+                                ActionDivider()
+                                ActionIcon(
+                                    if (marks.rating == Rating.Love) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    stringResource(R.string.rate_love),
+                                    onClick = { rate(Rating.Love) },
+                                    selected = marks.rating == Rating.Love,
+                                )
+                                ActionIcon(
+                                    if (marks.rating == Rating.Like) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                                    stringResource(R.string.rate_like),
+                                    onClick = { rate(Rating.Like) },
+                                    selected = marks.rating == Rating.Like,
+                                )
+                                ActionIcon(
+                                    if (marks.rating == Rating.Dislike) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
+                                    stringResource(R.string.rate_dislike),
+                                    onClick = { rate(Rating.Dislike) },
+                                    selected = marks.rating == Rating.Dislike,
+                                )
+                            }
                         }
                     },
                 )
@@ -506,7 +509,7 @@ private suspend fun <T> orDefault(default: T, block: suspend () -> T): T =
 @Composable
 private fun wtwMatch(title: Title): Int? {
     val app = LocalContext.current.applicationContext as WtvApplication
-    val connected = remember { app.wtw.email != null }
+    val connected = remember { app.wtwEmail != null }
     LaunchedEffect(title.id, connected) { if (connected && title.match == null) app.wtwScores.request(listOf(title.id)) }
     return if (connected) app.wtwScores[title.id] ?: title.match else null
 }

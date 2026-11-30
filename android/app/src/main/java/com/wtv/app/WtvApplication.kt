@@ -58,6 +58,15 @@ class WtvApplication : Application() {
     /** WTW's own match for the cards on screen; app-wide, so answers outlive the page that asked. */
     val wtwScores by lazy { WtwScores({ catalog }, wtw, scope) }
 
+    /**
+     * The WTW account in use, if any: connected, and not on a playlist the user added (G1-10), where the app is the
+     * plain player and shows nothing that needs WTW.
+     */
+    val wtwEmail: String? get() = if (source.also { catalog } is Source.Local) null else wtw.email
+
+    /** Ratings (Love / Like / Dislike) and the Recommended sort: today's mode only (G1-10). */
+    val ranks: Boolean get() = source.also { catalog } !is Source.Local
+
     /** The login streams are made from: the active Xtream playlist's, or today's from Settings; null for M3U. */
     fun providerLogin(): ProviderLogin? = when (val s = source.also { catalog }) {
         is Source.Local -> s.login

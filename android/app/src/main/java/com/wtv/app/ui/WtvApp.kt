@@ -273,7 +273,7 @@ fun WtvApp() {
     // The pages showing positions reload when the player's last save is in.
     val catalog = (context.applicationContext as WtvApplication).catalog
     // Settings connects or disconnects WTW on a page above Browse: re-read it when a page closes.
-    val wtwEmail = remember(stack.size) { (context.applicationContext as WtvApplication).wtw.email }
+    val wtwEmail = remember(stack.size) { (context.applicationContext as WtvApplication).wtwEmail }
     val scope = rememberCoroutineScope()
     val saving = remember { Mutex() }
     var latest by remember { mutableStateOf<(suspend () -> Unit)?>(null) }

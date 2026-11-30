@@ -98,8 +98,9 @@ fun PosterGrid(
     val hebrew = isHebrew()
     val scope = rememberCoroutineScope()
 
-    // Null: Recommended, the user's WTW ranking (newest first without one).
-    var sort by rememberSaveable { mutableStateOf<Sort?>(null) }
+    // Null: Recommended, the user's WTW ranking (newest first without one). A playlist the user added has no
+    // ranking (G1-10): newest first, and no Recommended chip.
+    var sort by rememberSaveable { mutableStateOf(if (app.ranks) null else Sort.Added) }
     val titles = remember(sort, hebrew) { mutableStateListOf<Title>() }
     // Rows received so far: the next offset. Not titles.size, which drops repeats.
     var fetched by remember(sort, hebrew) { mutableStateOf(0) }
@@ -147,7 +148,7 @@ fun PosterGrid(
     val genres by produceState(emptyMap<Pair<Kind, Int>, Genre>()) { value = runCatching { app.catalog.genres() }.getOrDefault(emptyMap()) }
     // WTW's own match, asked for the two rows on screen and the one under them as the focus moves.
     val scores = app.wtwScores
-    val wtw = remember { app.wtw.email != null }
+    val wtw = remember { app.wtwEmail != null }
     fun matchOf(t: Title): Int? = if (wtw) scores[t.id] ?: t.match else null
     LaunchedEffect(focused, titles.size) {
         val at = titles.indexOf(focused).coerceAtLeast(0) / COLUMNS * COLUMNS
@@ -174,7 +175,7 @@ fun PosterGrid(
             // Without sorts `sort` stays null, which `fetch` gets.
             if (sorts) Row(Modifier.padding(start = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 // Recommended (null) is not a Sort: it is a server function, not a REST order.
-                (listOf<Sort?>(null) + Sort.entries).forEachIndexed { i, s ->
+                ((if (app.ranks) listOf<Sort?>(null) else emptyList()) + Sort.entries).forEachIndexed { i, s ->
                     ChoiceChip(
                         selected = s == sort,
                         onClick = { sort = s },
