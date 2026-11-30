@@ -102,6 +102,24 @@ class MatcherRunTest {
     }
 
     @Test
+    fun noMatchWhenAskedAgainKeepsTheMatchFoundBefore() = runBlocking {
+        refresh()
+        Matcher(local, http, url = "https://match.test/").match(playlist, xtream = null) { 1_000_000L }
+        // 30 days on, the function finds nothing for The Matrix: its match and its card stay.
+        val nothing = OkHttpClient.Builder().addInterceptor { chain ->
+            val titles = JSONObject(Buffer().also { chain.request().body!!.writeTo(it) }.readUtf8()).getJSONArray("titles")
+            val answer = JSONObject().put("results", JSONArray(List(titles.length()) { JSONObject.NULL }))
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(answer.toString().toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val later = 1_000_001L + LocalDb.MATCHED_AGAIN_MS
+        Matcher(local, nothing, url = "https://match.test/").match(playlist, xtream = null) { later }
+        val names = LocalCatalog(local, playlist) {}.latest(Kind.Movie, null, 10, genre = false).map { it.nameEn ?: it.name }
+        assertEquals(listOf("The Matrix", "Nobody knows this"), names)
+        assertEquals(0, local.pendingMatches(playlist, later).size)
+    }
+
+    @Test
     fun aRefreshKeepsTheMatchesAndASeriesWithoutSeasonsIsNotSentWithoutAProvider() = runBlocking {
         refresh()
         Matcher(local, http, url = "https://match.test/").match(playlist, xtream = null) { 1_000_000L }

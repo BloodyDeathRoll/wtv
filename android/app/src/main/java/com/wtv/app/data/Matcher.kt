@@ -20,6 +20,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -80,9 +81,12 @@ class Matcher(
                             if (ready.isEmpty()) return@launch
                             val body = JSONObject().put("titles", JSONArray(ready.map { (t, seasons) -> input(t, seasons) })).toString()
                             var answer = post(body, ready.map { it.first.kind })
+                            var waited = 0
                             while (answer == null) {
+                                if (++waited > MAX_WAITS) throw MatchException("The match function kept asking to wait")
                                 waits.incrementAndGet()
-                                delay(WAIT_MS)
+                                // Spread out: batches that waited together do not all ask again together.
+                                delay(WAIT_MS + Random.nextLong(WAIT_MS / 4))
                                 answer = post(body, ready.map { it.first.kind })
                             }
                             withContext(Dispatchers.IO) { db.saveMatches(ready.map { it.first.id }.zip(answer.results), answer.genres, now()) }
@@ -125,6 +129,8 @@ class Matcher(
         const val BATCH = 50
         /** The function's limit is 40 calls a minute per address: a refused call waits this long. */
         const val WAIT_MS = 20_000L
+        /** Waits for one batch before the run ends; its titles stay pending for the next run. */
+        const val MAX_WAITS = 10
         /** Provider calls at once: an account allows few connections, and a stream may be playing. */
         const val PROVIDER_PARALLEL = 4
         const val REGROUP_EVERY = 10
@@ -164,10 +170,12 @@ internal fun readAnswer(o: JSONObject, kinds: List<Kind>): MatchAnswer {
     val genres = o.optJSONArray("genres") ?: JSONArray()
     return MatchAnswer(
         kinds.mapIndexed { i, kind -> results.optJSONObject(i)?.let { readMatch(it, kind) } },
+        // A genre that cannot be read is left out; the matches stand.
         (0 until genres.length()).mapNotNull { i ->
-            val g = genres.getJSONObject(i)
+            val g = genres.optJSONObject(i) ?: return@mapNotNull null
             val kind = Kind.entries.firstOrNull { it.db == g.optString("kind") } ?: return@mapNotNull null
-            TmdbGenre(kind, g.getInt("id"), g.getString("name_en"), g.str("name_he"))
+            val id = g.optInt("id", -1).takeIf { it >= 0 } ?: return@mapNotNull null
+            TmdbGenre(kind, id, g.str("name_en") ?: return@mapNotNull null, g.str("name_he"))
         },
     )
 }

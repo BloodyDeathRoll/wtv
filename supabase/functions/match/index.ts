@@ -82,7 +82,8 @@ Deno.serve(async req => {
     if (!allowed) return json({ error: 'too many calls; wait a minute' }, 429)
     tmdb ??= createTmdb(env('TMDB_API_KEY'))
     const results = await matchTitles(tmdb, store, titles)
-    genres ??= await db.select<Row>('genres', 'select=kind,id,name_en,name_he')
+    // An empty list (a table not yet filled, a failed read) is read again on the next call.
+    if (!genres?.length) genres = await db.select<Row>('genres', 'select=kind,id,name_en,name_he')
     return json({ results, genres })
   } catch (err) {
     // TMDB or the database failed: the TV asks again later. The titles are not logged.

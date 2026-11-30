@@ -32,7 +32,8 @@ class MatcherTest {
                 "tmdb_backdrop":null,"tmdb_runtime_min":null,"year":2008,
                 "cast":[{"id":17419,"name":"Bryan Cranston","profile":"/b.jpg","character":"Walter White"}],
                 "crew":[{"id":66633,"name":"Vince Gilligan","profile":null,"role":"creator"}]}],
-                "genres":[{"kind":"series","id":18,"name_en":"Drama","name_he":"דרמה"},{"kind":"other","id":1,"name_en":"x","name_he":null}]}""",
+                "genres":[{"kind":"series","id":18,"name_en":"Drama","name_he":"דרמה"},{"kind":"other","id":1,"name_en":"x","name_he":null},
+                {"kind":"movie","id":28},"x"]}""",
             ),
             listOf(Kind.Movie, Kind.Series),
         )

@@ -157,8 +157,9 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
     }
 
     /**
-     * Writes the match function's answers in one transaction: each title's TMDB id (null when none was found) and the
-     * time it was asked, and the TMDB rows, people and credits of the ones found. Run [regroup] after: copies that now
+     * Writes the match function's answers in one transaction: each title's TMDB id and the time it was asked, and the
+     * TMDB rows, people and credits of the ones found. No match keeps a match found before: asked again, the function
+     * may fail to find a title it found once (a provider's seasons change), and the card would fall apart. Run [regroup] after: copies that now
      * share a TMDB id become one card.
      */
     fun saveMatches(answers: List<Pair<Long, TmdbMatch?>>, genres: List<TmdbGenre>, now: Long = System.currentTimeMillis()) {
@@ -183,7 +184,7 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
             val credit = db.compileStatement(
                 "INSERT OR IGNORE INTO credit (kind, tmdb_id, person_id, role, character, position) VALUES (?, ?, ?, ?, ?, ?)",
             )
-            val title = db.compileStatement("UPDATE title SET tmdb_id = ?, match_tried_at = ? WHERE id = ?")
+            val title = db.compileStatement("UPDATE title SET tmdb_id = COALESCE(?, tmdb_id), match_tried_at = ? WHERE id = ?")
             val written = HashSet<Pair<Kind, Long>>()
             for ((titleId, m) in answers) {
                 title.clearBindings()
