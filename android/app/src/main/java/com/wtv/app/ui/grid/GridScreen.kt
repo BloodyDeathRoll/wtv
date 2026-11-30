@@ -101,7 +101,9 @@ fun PosterGrid(
     // Null: Recommended, the user's WTW ranking (newest first without one). A playlist the user added has no
     // ranking (G1-10): newest first, and no Recommended chip.
     // Keyed on ranks: a sort saved under another source never carries Recommended (null) into a playlist.
-    var sort by rememberSaveable(app.ranks) { mutableStateOf(if (app.ranks || !sorts) null else Sort.Added) }
+    var saved by rememberSaveable(app.ranks) { mutableStateOf(if (app.ranks || !sorts) null else Sort.Added) }
+    // A restore can bring back a saved null without comparing keys: a playlist still gets newest first.
+    val sort = saved ?: if (sorts && !app.ranks) Sort.Added else null
     val titles = remember(sort, hebrew) { mutableStateListOf<Title>() }
     // Rows received so far: the next offset. Not titles.size, which drops repeats.
     var fetched by remember(sort, hebrew) { mutableStateOf(0) }
@@ -179,7 +181,7 @@ fun PosterGrid(
                 ((if (app.ranks) listOf<Sort?>(null) else emptyList()) + Sort.entries).forEachIndexed { i, s ->
                     ChoiceChip(
                         selected = s == sort,
-                        onClick = { sort = s },
+                        onClick = { saved = s },
                         modifier = if (i == 0) Modifier.focusRequester(chips) else Modifier,
                     ) { Text(stringResource(s?.label ?: R.string.sort_recommended)) }
                 }
