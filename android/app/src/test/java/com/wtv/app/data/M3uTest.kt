@@ -1,0 +1,81 @@
+package com.wtv.app.data
+
+import com.wtv.app.player.ProviderLogin
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** M3U playlists (G1-7): parsing, the Xtream login a link may carry, and sorting into movies, series and channels. */
+class M3uTest {
+    private val playlist = """
+        #EXTM3U x-tvg-url="http://epg.example/guide.xml"
+        #EXTINF:-1 tvg-id="kan11.il" tvg-logo="http://img/kan.png" group-title="News",Kan 11, HD
+        http://tv.example/live/u/p/100.ts
+        #EXTINF:-1 group-title="Movies" tvg-logo="http://img/m.jpg",The Matrix (1999)
+        http://tv.example/movie/u/p/200.mkv
+        #EXTINF:-1 group-title="Shows",Breaking Bad S01E02
+        http://tv.example/series/u/p/301.mp4
+        #EXTINF:-1 group-title="Shows",Breaking Bad - S01 E01 - Pilot
+        http://tv.example/series/u/p/300.mp4
+
+        #EXTVLCOPT:http-user-agent=Foo
+        #EXTINF:-1,No group
+        https://cdn.example/stream.m3u8
+    """.trimIndent()
+
+    @Test fun anExtendedM3uIsReadWithItsAttributesAndNames() {
+        val entries = parseM3u(playlist)
+        assertEquals(5, entries.size)
+        // A comma inside the name stays in the name.
+        assertEquals(M3uEntry("Kan 11, HD", "http://tv.example/live/u/p/100.ts", "News", "http://img/kan.png", "kan11.il"), entries[0])
+        assertEquals("The Matrix (1999)", entries[1].name)
+        assertNull(entries[4].group)
+    }
+
+    @Test fun entriesAreSortedIntoMoviesSeriesAndChannelsEachWithItsAddress() {
+        val m3u = sortM3u(parseM3u(playlist))
+        assertEquals(listOf("Kan 11, HD", "No group"), m3u.channels.map { it.name })
+        assertEquals(listOf(1, 2), m3u.channels.map { it.num })
+        assertEquals("https://cdn.example/stream.m3u8", m3u.channels[1].url)
+
+        val movie = m3u.titles.single { it.kind == Kind.Movie }
+        assertEquals("The Matrix", movie.name)
+        assertEquals(1999, movie.year)
+        assertEquals("mkv", movie.containerExt)
+        assertEquals("http://tv.example/movie/u/p/200.mkv", movie.url)
+
+        // Both episodes in one series, by its name and group, in the playlist's order.
+        val series = m3u.titles.single { it.kind == Kind.Series }
+        assertEquals("Breaking Bad", series.name)
+        assertEquals(listOf(1 to 2, 1 to 1), m3u.episodes.getValue(series.extId).map { it.season to it.number })
+        assertEquals("http://tv.example/series/u/p/300.mp4", m3u.episodes.getValue(series.extId)[1].url)
+
+        // A group is a category of each kind it holds, in the playlist's order.
+        assertEquals(listOf(CategoryKind.Live to "News", CategoryKind.Movie to "Movies", CategoryKind.Series to "Shows"), m3u.categories.map { it.kind to it.name })
+        assertEquals(listOf(m3u.categories[1].extId), movie.categoryIds)
+        assertTrue(m3u.channels[1].categoryIds.isEmpty())
+    }
+
+    @Test fun idsStayTheSameFromOneRefreshToTheNext() {
+        val a = sortM3u(parseM3u(playlist))
+        val b = sortM3u(parseM3u(playlist))
+        assertEquals(a.titles.map { it.extId }, b.titles.map { it.extId })
+        assertEquals(a.channels.map { it.extId }, b.channels.map { it.extId })
+        assertTrue(a.titles.all { it.extId > 0 })
+        assertNotEquals(stableId("http://a/1.ts"), stableId("http://a/2.ts"))
+    }
+
+    @Test fun aLinkThatCarriesAnXtreamLoginIsAnXtreamAccount() {
+        assertEquals(
+            ProviderLogin("http://tv.example:8080", "me", "p@ss w"),
+            xtreamLoginOf("http://tv.example:8080/get.php?username=me&password=p%40ss%20w&type=m3u_plus&output=ts"),
+        )
+        // A path before get.php is kept.
+        assertEquals("https://tv.example/panel", xtreamLoginOf("https://tv.example/panel/get.php?username=me&password=x")?.server)
+        assertNull(xtreamLoginOf("http://tv.example/playlist.m3u"))
+        assertNull(xtreamLoginOf("http://tv.example/get.php?username=me"))
+        assertNull(xtreamLoginOf("ftp://tv.example/get.php?username=me&password=x"))
+    }
+}

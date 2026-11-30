@@ -12,6 +12,8 @@ import com.wtv.app.data.ProviderCategory
 import com.wtv.app.data.ProviderChannel
 import com.wtv.app.data.ProviderEpisode
 import com.wtv.app.data.ProviderTitle
+import com.wtv.app.data.parseM3u
+import com.wtv.app.data.sortM3u
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -130,6 +132,23 @@ class LocalDbTest {
         )
         assertEquals(1L, longs("SELECT COUNT(*) FROM title").single())
         assertEquals(2L, longs("SELECT COUNT(*) FROM title_category").single())
+    }
+
+    @Test
+    fun anM3uIsWrittenWithItsEpisodesAndStreamAddresses() {
+        val p = local.addPlaylist(PlaylistKind.M3u, "List", "sealed")
+        val m3u = sortM3u(
+            parseM3u(
+                "#EXTM3U\n#EXTINF:-1 group-title=\"Shows\",Show S01E01\nhttp://x/series/1.mp4\n" +
+                    "#EXTINF:-1 group-title=\"Shows\",Show S01E02\nhttp://x/series/2.mp4\n#EXTINF:-1,Ch\nhttp://x/live.m3u8\n",
+            ),
+        )
+        local.refreshM3u(p, m3u)
+        local.refreshM3u(p, m3u)
+        assertEquals(listOf("Show"), strings("SELECT name FROM title"))
+        assertEquals(listOf("http://x/series/1.mp4", "http://x/series/2.mp4"), strings("SELECT url FROM episode ORDER BY number"))
+        assertEquals(listOf("http://x/live.m3u8"), strings("SELECT url FROM channel"))
+        assertEquals(listOf("Shows"), strings("SELECT c.name FROM title_category tc JOIN category c ON c.id = tc.category_id"))
     }
 
     @Test

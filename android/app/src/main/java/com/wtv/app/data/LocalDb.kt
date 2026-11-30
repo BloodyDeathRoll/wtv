@@ -125,6 +125,15 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
         )
     }
 
+    /** Writes an M3U playlist (G1-7): its lists as [refresh] does, then each series' episodes, which the M3U lists too. */
+    fun refreshM3u(playlistId: Long, m3u: M3uPlaylist, now: Long = System.currentTimeMillis()) {
+        refresh(playlistId, m3u.categories, m3u.titles, m3u.channels, now)
+        val ids = readableDatabase.rawQuery("SELECT ext_id, id FROM title WHERE playlist_id = ? AND kind = 'series'", arrayOf(playlistId.toString())).use { c ->
+            buildMap { while (c.moveToNext()) put(c.getLong(0), c.getLong(1)) }
+        }
+        for ((series, episodes) in m3u.episodes) ids[series]?.let { replaceEpisodes(it, episodes) }
+    }
+
     /** Writes a series' episodes as the provider gave them when its page opened; the rest of its episodes go. */
     fun replaceEpisodes(titleId: Long, episodes: List<ProviderEpisode>) {
         val db = writableDatabase
@@ -137,11 +146,11 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
             stale.forEach { db.execSQL("DELETE FROM episode WHERE title_id = ? AND ext_id = ?", arrayOf(titleId, it)) }
             val update = db.compileStatement(
                 "UPDATE episode SET season = ?, number = ?, name = ?, plot = ?, duration_secs = ?, image_url = ?, " +
-                    "container_ext = ?, added_at = ? WHERE title_id = ? AND ext_id = ?",
+                    "container_ext = ?, added_at = ?, url = ? WHERE title_id = ? AND ext_id = ?",
             )
             val insert = db.compileStatement(
-                "INSERT INTO episode (season, number, name, plot, duration_secs, image_url, container_ext, added_at, " +
-                    "title_id, ext_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO episode (season, number, name, plot, duration_secs, image_url, container_ext, added_at, url, " +
+                    "title_id, ext_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             for (e in episodes) {
                 for (s in listOf(update, insert)) {
@@ -154,8 +163,9 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
                     s.text(6, e.imageUrl)
                     s.text(7, e.containerExt)
                     s.long(8, e.addedAt)
-                    s.bindLong(9, titleId)
-                    s.bindLong(10, e.extId)
+                    s.text(9, e.url)
+                    s.bindLong(10, titleId)
+                    s.bindLong(11, e.extId)
                 }
                 if (update.executeUpdateDelete() == 0) insert.executeInsert()
             }
@@ -189,7 +199,7 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
     private fun upsertTitles(db: SQLiteDatabase, playlistId: Long, titles: List<ProviderTitle>, categoryIds: Map<Pair<String, Long>, Long>, run: Long) {
         val columns = listOf(
             "name", "year", "plot", "genres", "cast_names", "director", "rating", "poster_url", "backdrop_url", "trailer",
-            "runtime_min", "container_ext", "provider_tmdb_id", "added_at", "refresh_run",
+            "runtime_min", "container_ext", "provider_tmdb_id", "added_at", "refresh_run", "url",
         )
         val known = db.rawQuery("SELECT kind, ext_id, id FROM title WHERE playlist_id = ?", arrayOf(playlistId.toString())).use { c ->
             HashMap<Pair<String, Long>, Long>().apply { while (c.moveToNext()) put(c.getString(0) to c.getLong(1), c.getLong(2)) }
@@ -224,12 +234,13 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
             s.long(13, t.tmdbId)
             s.long(14, t.addedAt)
             s.bindLong(15, run)
+            s.text(16, t.url)
             if (existing == null) {
-                s.bindLong(16, playlistId)
-                s.bindString(17, t.kind.db)
-                s.bindLong(18, t.extId)
+                s.bindLong(17, playlistId)
+                s.bindString(18, t.kind.db)
+                s.bindLong(19, t.extId)
             } else {
-                s.bindLong(16, existing)
+                s.bindLong(17, existing)
             }
             // A title listed twice (in two categories, by some providers) is one row: the second is an update.
             val titleId = existing ?: insert.executeInsert().also { known[t.kind.db to t.extId] = it }
@@ -246,11 +257,11 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
     private fun upsertChannels(db: SQLiteDatabase, playlistId: Long, channels: List<ProviderChannel>, categoryIds: Map<Pair<String, Long>, Long>, run: Long) {
         val update = db.compileStatement(
             "UPDATE channel SET name = ?, num = ?, logo_url = ?, epg_channel_id = ?, archive_days = ?, is_radio = ?, " +
-                "position = ?, refresh_run = ? WHERE playlist_id = ? AND ext_id = ?",
+                "position = ?, refresh_run = ?, url = ? WHERE playlist_id = ? AND ext_id = ?",
         )
         val insert = db.compileStatement(
-            "INSERT INTO channel (name, num, logo_url, epg_channel_id, archive_days, is_radio, position, refresh_run, " +
-                "playlist_id, ext_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO channel (name, num, logo_url, epg_channel_id, archive_days, is_radio, position, refresh_run, url, " +
+                "playlist_id, ext_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         val id = db.compileStatement("SELECT id FROM channel WHERE playlist_id = ? AND ext_id = ?")
         db.execSQL("DELETE FROM channel_category WHERE channel_id IN (SELECT id FROM channel WHERE playlist_id = ?)", arrayOf(playlistId))
@@ -266,8 +277,9 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
                 s.bindLong(6, if (ch.isRadio) 1 else 0)
                 s.bindLong(7, position.toLong())
                 s.bindLong(8, run)
-                s.bindLong(9, playlistId)
-                s.bindLong(10, ch.extId)
+                s.text(9, ch.url)
+                s.bindLong(10, playlistId)
+                s.bindLong(11, ch.extId)
             }
             val channelId = if (update.executeUpdateDelete() == 0) {
                 insert.executeInsert()
@@ -339,6 +351,8 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
                 -- The card of this title's copies (regroup), and the newest copy's added_at.
                 group_id INTEGER,
                 group_added_at INTEGER,
+                -- An M3U entry's stream address.
+                url TEXT,
                 UNIQUE (playlist_id, kind, ext_id)
             )""",
             "CREATE INDEX title_added ON title (playlist_id, kind, added_at)",
@@ -363,6 +377,7 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
                 image_url TEXT,
                 container_ext TEXT,
                 added_at INTEGER,
+                url TEXT,
                 UNIQUE (title_id, ext_id)
             )""",
             """CREATE TABLE channel (
@@ -377,6 +392,7 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
                 is_radio INTEGER NOT NULL,
                 position INTEGER NOT NULL,
                 refresh_run INTEGER NOT NULL,
+                url TEXT,
                 UNIQUE (playlist_id, ext_id)
             )""",
             """CREATE TABLE channel_category (
@@ -510,6 +526,8 @@ data class ProviderTitle(
     val tmdbId: Long? = null,
     val categoryIds: List<Long> = emptyList(),
     val addedAt: Long? = null,
+    /** An M3U entry's own stream address; an Xtream title's is made from the login. */
+    val url: String? = null,
 )
 
 /** A live channel as the provider lists it, in the provider's order. */
@@ -522,6 +540,7 @@ data class ProviderChannel(
     val archiveDays: Int = 0,
     val isRadio: Boolean = false,
     val categoryIds: List<Long> = emptyList(),
+    val url: String? = null,
 )
 
 /** A series episode as the provider lists it. */
@@ -535,6 +554,7 @@ data class ProviderEpisode(
     val imageUrl: String? = null,
     val containerExt: String? = null,
     val addedAt: Long? = null,
+    val url: String? = null,
 )
 
 private fun SQLiteStatement.text(i: Int, v: String?) = if (v == null) bindNull(i) else bindString(i, v)
