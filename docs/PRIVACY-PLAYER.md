@@ -24,7 +24,7 @@ accounts and includes no analytics or tracking.
   id are sent. The server keeps the lookup results to answer the same titles
   faster, without any link to who asked. To limit abuse it counts calls per
   minute under a salted hash of your IP address; the IP address itself is not
-  stored, and the counts are deleted as they expire.
+  stored, and the counts are deleted after about an hour.
 - **TMDB.** Posters and pictures are loaded from TMDB's image servers
   (image.tmdb.org), which see your IP address like any website.
 
