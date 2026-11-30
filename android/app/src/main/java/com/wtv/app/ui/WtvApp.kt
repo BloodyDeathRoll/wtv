@@ -459,7 +459,7 @@ fun WtvApp() {
                             }
                             is Page.Settings -> SettingsScreen(firstFocus = entry.first, providerFirst = p.providerFirst, onAddPlaylist = { open(Page.AddPlaylist) })
                             Page.AddPlaylist -> AddPlaylistScreen(entry.first, firstRun = false)
-                            is Page.Live -> LivePlayerScreen(p.channels, p.index, p.login, firstFocus = entry.first, all = p.all)
+                            is Page.Live -> LivePlayerScreen(p.channels, p.index, p.login, firstFocus = entry.first, all = p.all, liveExt = (app.source as? Source.Local)?.liveExt ?: "ts")
                             is Page.Player -> PlayerScreen(
                                 p.url,
                                 p.title,

@@ -4,6 +4,7 @@ import com.wtv.app.player.ProviderLogin
 import com.wtv.app.player.ProviderLogin.Companion.json
 import com.wtv.app.player.serverBase
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -25,7 +26,7 @@ sealed interface Source {
     data object Server : Source
 
     /** A playlist the user added. `login`: an Xtream account's; `link`: an M3U playlist's address. */
-    data class Local(val id: Long, val kind: PlaylistKind, val login: ProviderLogin?, val link: String?) : Source
+    data class Local(val id: Long, val kind: PlaylistKind, val login: ProviderLogin?, val link: String?, val liveExt: String = "ts") : Source
 }
 
 class PlaylistException(message: String) : IOException(message)
@@ -59,7 +60,7 @@ class Playlists(private val db: LocalDb, private val http: OkHttpClient, private
         val plain = db.sealedLogin(id)?.let(ProviderLogin::unseal) ?: return null
         val o = runCatching { JSONObject(plain) }.getOrNull() ?: return null
         return when (kind) {
-            PlaylistKind.Xtream -> ProviderLogin.fromJson(plain)?.let { Source.Local(id, kind, it, null) }
+            PlaylistKind.Xtream -> ProviderLogin.fromJson(plain)?.let { Source.Local(id, kind, it, null, db.setting(liveExtKey(id)) ?: "ts") }
             PlaylistKind.M3u -> o.optString("link").takeIf { it.isNotBlank() }?.let { Source.Local(id, kind, null, it) }
         }
     }
@@ -82,13 +83,13 @@ class Playlists(private val db: LocalDb, private val http: OkHttpClient, private
         val label = name.trim().ifEmpty { hostOf(xtream?.let(::serverBase) ?: link.orEmpty()) }
         val id = if (xtream != null) {
             val reader = Xtream(http, xtream)
-            try {
+            val account = try {
                 reader.signIn()
             } catch (e: XtreamException) {
                 throw PlaylistException(e.message ?: "sign-in failed")
             }
             val sealed = ProviderLogin.seal(xtream.json()) ?: throw PlaylistException(KEYSTORE)
-            val id = withContext(Dispatchers.IO) { db.addPlaylist(PlaylistKind.Xtream, label, sealed) }
+            val id = withContext(Dispatchers.IO) { db.addPlaylist(PlaylistKind.Xtream, label, sealed).also { db.setSetting(liveExtKey(it), account.liveExt) } }
             keepOnSuccess(id) { refreshPlaylist(db, id, reader) }
         } else {
             // A `|User-Agent=…` hint after the address is not part of it.
@@ -121,6 +122,16 @@ class Playlists(private val db: LocalDb, private val http: OkHttpClient, private
         val xtream = source.login?.let { Xtream(http, it) }
         if (refreshDue(withContext(Dispatchers.IO) { db.refreshedAt(source.id) }, now)) {
             if (xtream != null) {
+                // The formats an account allows can change: read with each refresh. The screens take it on the next start.
+                // A side detail: a failed sign-in keeps the stored format and never stops the refresh.
+                val account = try {
+                    xtream.signIn()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                if (account != null) withContext(Dispatchers.IO) { db.setSetting(liveExtKey(source.id), account.liveExt) }
                 refreshPlaylist(db, source.id, xtream)
             } else {
                 val m3u = sortM3u(parseM3u(download(source.link!!)))
@@ -158,6 +169,7 @@ class Playlists(private val db: LocalDb, private val http: OkHttpClient, private
         /** The `setting` row of the active source: a playlist id, or [SERVER]. */
         const val ACTIVE = "active_playlist"
         const val SERVER = "server"
+        private fun liveExtKey(playlistId: Long) = "live_ext:$playlistId"
         private const val KEYSTORE = "this device could not encrypt the login"
         private const val LIST_TIMEOUT_SECS = 120L
         /** A very large M3U (100,000 entries) is about 30 MB; read as text it takes twice that in memory. */

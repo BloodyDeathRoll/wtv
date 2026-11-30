@@ -166,4 +166,11 @@ class XtreamTest {
         assertFalse(refreshDue(1_000, 1_000 + REFRESH_EVERY_MS - 1))
         assertTrue(refreshDue(1_000, 1_000 + REFRESH_EVERY_MS))
     }
+
+    @Test fun liveAsksForTsWhenAllowedElseHls() {
+        assertEquals("ts", liveExt(emptyList()))
+        assertEquals("ts", liveExt(listOf("m3u8", "ts", "rtmp")))
+        assertEquals("m3u8", liveExt(listOf("m3u8")))
+        assertEquals("rtmp", liveExt(listOf("rtmp")))
+    }
 }

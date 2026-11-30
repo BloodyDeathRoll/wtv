@@ -128,11 +128,15 @@ fun LivePlayerScreen(
     /** Null for an M3U playlist: its channels carry their own address, and have no guide or archive. */
     login: ProviderLogin?,
     firstFocus: FocusRequester,
+    /** The live format the account allows (G1-9). The pause without an archive records a `ts` stream only. */
+    liveExt: String = "ts",
     /** Every channel the user can watch, for a number typed that is not in `channels`. */
     all: List<Channel> = channels,
 ) {
     /** A channel's live stream: an M3U channel's own address, else made from the login. */
-    fun liveUrl(c: Channel): String = c.url ?: streamUrl(login!!, StreamKind.Live, c.extId, "ts")
+    fun liveUrl(c: Channel): String = c.url ?: streamUrl(login!!, StreamKind.Live, c.extId, liveExt)
+    // The recording reads MPEG-TS only: an Xtream stream in `ts`; an M3U address unless it is HLS.
+    fun recordable(c: Channel): Boolean = c.url?.let { !it.substringBefore('?').endsWith(".m3u8") } ?: (liveExt == "ts")
     require(channels.isNotEmpty()) { "A live page needs at least one channel" }
     val context = LocalContext.current
     // The channels Left and Right move through: the group watched from, or all of them after a number jump outside it.
@@ -499,9 +503,9 @@ fun LivePlayerScreen(
 
     // Live at the live picture, on a channel that keeps an archive, with a picture to pause on.
     // And its timestamps known: the time behind and the archive go by them.
-    // Without an archive, the device needs room for the recording.
+    // Without an archive, the device needs room for the recording, and a stream it can record (a `ts` one, not HLS).
     fun canPause() = catchup == null && !behind && player.playbackState == Player.STATE_READY && clockOf.offsetUs != null &&
-        (channel.archiveDays > 0 || context.cacheDir.usableSpace >= LiveRecording.NEEDED_BYTES)
+        (channel.archiveDays > 0 || (recordable(channel) && context.cacheDir.usableSpace >= LiveRecording.NEEDED_BYTES))
 
     // Pause and play: catch-up, and live on a channel that keeps an archive. A live channel that has not
     // started has no picture to pause on.
