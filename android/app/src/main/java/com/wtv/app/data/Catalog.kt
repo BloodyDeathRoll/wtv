@@ -134,8 +134,155 @@ data class Genre(val nameEn: String, val nameHe: String?) {
     fun label(hebrew: Boolean): String = (if (hebrew) nameHe else null) ?: nameEn
 }
 
+/**
+ * The one read path the screens use. [ServerCatalog] reads today's server-synced catalog; [LocalCatalog] reads
+ * the TV's own database for a playlist the user added (WTV-public, G1-3).
+ */
+interface Catalog {
+    suspend fun categories(kind: Kind): List<Category>
+
+    /** A kind's genres as categories, by name: the side bar's second group of tags. */
+    suspend fun genreCategories(kind: Kind, hebrew: Boolean): List<Category>
+
+    suspend fun genres(): Map<Pair<Kind, Int>, Genre>
+
+    /** The newest titles the provider has, in one category or all. */
+    suspend fun latest(kind: Kind, category: Int? = null, limit: Int = 10, genre: Boolean = false): List<Title>
+
+    /** One page of a category, best first by the user's WTW ranking; newest first without one. */
+    suspend fun recommendedPage(category: Category, offset: Int, limit: Int): List<Title>
+
+    /** Home: the best ranked titles the user has not rated in WTW. */
+    suspend fun topPicks(limit: Int = 20): List<Title>
+
+    /** "Recommended for You": the ranking's best, unrated, in one kind or both; a page at a time. */
+    suspend fun topPicksPage(kind: Kind?, offset: Int, limit: Int): List<Title>
+
+    /** "Watch it again" without WTW: the titles the user finished, last finished first. */
+    suspend fun finishedTitles(limit: Int = 20, kind: Kind? = null): List<Title>
+
+    /** Home: of the newest titles, the ranking's best, unrated. */
+    suspend fun newForYou(limit: Int = 20): List<Title>
+
+    /** "Viewers also liked": the cards nearest in WTW's taste space, the user's best first. */
+    suspend fun alsoLiked(title: Title, limit: Int = 20): List<Title>
+
+    /** Home: titles loved or liked in WTW. */
+    suspend fun watchAgain(limit: Int = 20, kind: Kind? = null): List<Title>
+
+    /**
+     * Asks the server to rank the catalog from the user's WTW data (`wtwToken`
+     * is their WTW session). Cheap when a recent ranking exists: the server
+     * keeps it. True when a new ranking was made.
+     */
+    suspend fun refreshRanking(wtwToken: String): Boolean
+
+    /**
+     * WTW's own "% match" for these cards, asked of WTW by the server (`wtw-scores`):
+     * card id to the percent WTW shows, null when WTW does not score the title.
+     * Cards WTW could not be asked about this time are left out.
+     */
+    suspend fun wtwScores(wtwToken: String, ids: List<Long>): Map<Long, Int?>
+
+    /** One page of a category in the given order. */
+    suspend fun page(category: Category, sort: Sort, hebrew: Boolean, offset: Int, limit: Int): List<Title>
+
+    /**
+     * A series' episodes in order, one per season and number (see [oneEach]).
+     * Read 1,000 at a time: the REST API returns no more per call, and daily
+     * shows have up to 1,500.
+     */
+    suspend fun episodes(series: Title): List<Episode>
+
+    /**
+     * The provider's titles a person is billed in (top 15 billing, from TMDB),
+     * directed, wrote or created, as cards under each role (see
+     * [personSections]). The cast is read from the cast side: the person's
+     * index makes it fast, where filtering titles by cast is not.
+     */
+    suspend fun personTitles(personId: Int): List<Pair<Role, List<Title>>>
+
+    /**
+     * Cards whose name contains `query`, in English, Hebrew or the provider's
+     * own; names starting with it first. Of one kind, or both.
+     */
+    suspend fun search(query: String, hebrew: Boolean, kind: Kind? = null): List<Title>
+
+    /**
+     * Actors, directors, writers and creators whose name contains `query` and
+     * who have an available title (of `kind`): the best known first.
+     */
+    suspend fun searchPeople(query: String, kind: Kind? = null): List<CastMember>
+
+    /** Billed cast of a title, in order. */
+    suspend fun cast(titleId: Long): List<CastMember>
+
+    /** The available copies of a title, the 4K ones first; at least the title itself. */
+    suspend fun copies(title: Title): List<Copy>
+
+    /** Saves where playback stopped: one row per movie, or per episode, and user. */
+    suspend fun saveProgress(titleId: Long, episodeId: Long?, positionSecs: Int, durationSecs: Int?)
+
+    /** A title's saved positions over all its copies, newest first. */
+    suspend fun progress(title: Title): List<Progress>
+
+    /** Forgets the saved positions on these copies: the title leaves Continue watching and plays from the start. */
+    suspend fun clearProgress(titleIds: Collection<Long>)
+
+    /** The Continue watching row: titles with a saved position, last watched first. */
+    suspend fun continueWatching(): List<ContinueItem>
+
+    /** The live categories, in the provider's order. */
+    suspend fun liveCategories(): List<LiveCategory>
+
+    /** The available channels by number. shortcut: one call, the API's 1,000-row cap (583 today); page it if the provider passes 1,000. */
+    suspend fun channels(): List<Channel>
+
+    /** The ids of the user's favourite channels. */
+    suspend fun favoriteChannels(): Set<Long>
+
+    suspend fun setFavorite(channelId: Long, favorite: Boolean)
+
+    /** The user's rating and watchlist entry for a title's card. */
+    suspend fun marks(title: Title): Marks
+
+    /** Rates a title's card, or clears its rating with null. */
+    suspend fun setRating(title: Title, rating: Rating?)
+
+    /** How many titles the kind has in all, per provider category and per genre: (tag, id) to count. */
+    suspend fun categoryCounts(kind: Kind): Map<Pair<String, Int>, Int>
+
+    suspend fun setWatchlist(title: Title, on: Boolean)
+
+    /**
+     * The watchlist, last added first; titles the provider no longer has are left out.
+     * shortcut: entries (and ratings) point at the card's copy at the time. If the provider drops
+     * that copy, the regroup makes another copy the card and the entry no longer shows, though the
+     * title is still there; key them by TMDB id if that happens often.
+     */
+    suspend fun watchlist(): List<Title>
+
+    /** What the user hid on the Live TV page. */
+    suspend fun liveFilters(): LiveFilters
+
+    suspend fun setChannelHidden(channelId: Long, hidden: Boolean)
+
+    suspend fun setGroupHidden(categoryId: Int, hidden: Boolean)
+
+    suspend fun setShowRadio(show: Boolean)
+
+    /** A section's rows: its provider categories, then `extra` (genres), newest first; empty ones left out. */
+    suspend fun rows(kind: Kind, perRow: Int = 10, extra: List<Category> = emptyList()): List<Pair<Category, List<Title>>>
+
+    /** Bumped on every watchlist change, so the Watchlist page reads it again. */
+    val watchlistVersion: Int
+
+    /** Rated titles count as seen: a change reloads Home's and the sections' rows. */
+    val ratingsVersion: Int
+}
+
 /** Catalog reads, cached for the app's lifetime (the catalog changes every few hours at most). */
-class Catalog(private val api: Api) {
+class ServerCatalog(private val api: Api) : Catalog {
     // A lock per cache: a quick tab switch must not fetch twice or race, and
     // the two fetches do not wait for each other.
     private val categoriesLock = Mutex()
@@ -146,52 +293,52 @@ class Catalog(private val api: Api) {
     /** Parallel row requests. ~25 categories at once is a lot for a TV's Wi-Fi. */
     private val rowRequests = Semaphore(6)
 
-    suspend fun categories(kind: Kind): List<Category> = categoriesLock.withLock {
+    override suspend fun categories(kind: Kind): List<Category> = categoriesLock.withLock {
         categories[kind] ?: api.get("categories?select=ext_id,name,name_en,name_he&kind=eq.${kind.db}&order=position").objects()
             .map { Category(it.getInt("ext_id"), kind, it.getString("name"), it.text("name_en"), it.text("name_he")) }
             .also { categories[kind] = it }
     }
 
     /** A kind's genres as categories, by name: the side bar's second group of tags. */
-    suspend fun genreCategories(kind: Kind, hebrew: Boolean): List<Category> =
+    override suspend fun genreCategories(kind: Kind, hebrew: Boolean): List<Category> =
         genres().filterKeys { it.first == kind }
             .map { (key, g) -> Category(key.second, kind, g.nameEn, g.nameEn, g.nameHe, genre = true) }
             .sortedBy { it.label(hebrew) }
 
-    suspend fun genres(): Map<Pair<Kind, Int>, Genre> = genresLock.withLock {
+    override suspend fun genres(): Map<Pair<Kind, Int>, Genre> = genresLock.withLock {
         genres ?: api.get("genres?select=kind,id,name_en,name_he").objects()
             .associate { (kindOf(it.getString("kind")) to it.getInt("id")) to Genre(it.getString("name_en"), it.text("name_he")) }
             .also { genres = it }
     }
 
     /** The newest titles the provider has, in one category or all. */
-    suspend fun latest(kind: Kind, category: Int? = null, limit: Int = 10, genre: Boolean = false): List<Title> =
+    override suspend fun latest(kind: Kind, category: Int?, limit: Int, genre: Boolean): List<Title> =
         api.get(latestPath(kind, category, limit, genre)).objects().map(::title)
 
     /** One page of a category, best first by the user's WTW ranking; newest first without one. */
-    suspend fun recommendedPage(category: Category, offset: Int, limit: Int): List<Title> =
+    override suspend fun recommendedPage(category: Category, offset: Int, limit: Int): List<Title> =
         api.get(recommendedPath(category, offset, limit)).objects().map(::title)
 
     /** Home: the best ranked titles the user has not rated in WTW. */
-    suspend fun topPicks(limit: Int = 20): List<Title> = api.get("rpc/top_picks?select=$TITLE_COLUMNS&p_limit=$limit").objects().map(::title)
+    override suspend fun topPicks(limit: Int): List<Title> = api.get("rpc/top_picks?select=$TITLE_COLUMNS&p_limit=$limit").objects().map(::title)
 
     /** "Recommended for You": the ranking's best, unrated, in one kind or both; a page at a time. */
-    suspend fun topPicksPage(kind: Kind?, offset: Int, limit: Int): List<Title> =
+    override suspend fun topPicksPage(kind: Kind?, offset: Int, limit: Int): List<Title> =
         api.get("rpc/top_picks_page?select=$TITLE_COLUMNS&p_offset=$offset&p_limit=$limit" + (kind?.let { "&p_kind=${it.db}" } ?: "")).objects().map(::title)
 
     /** "Watch it again" without WTW: the titles the user finished, last finished first. */
-    suspend fun finishedTitles(limit: Int = 20, kind: Kind? = null): List<Title> =
+    override suspend fun finishedTitles(limit: Int, kind: Kind?): List<Title> =
         api.get("rpc/finished_titles?select=$TITLE_COLUMNS&p_limit=$limit" + (kind?.let { "&p_kind=${it.db}" } ?: "")).objects().map(::title)
 
     /** Home: of the newest titles, the ranking's best, unrated. */
-    suspend fun newForYou(limit: Int = 20): List<Title> = api.get("rpc/new_for_you?select=$TITLE_COLUMNS&p_limit=$limit").objects().map(::title)
+    override suspend fun newForYou(limit: Int): List<Title> = api.get("rpc/new_for_you?select=$TITLE_COLUMNS&p_limit=$limit").objects().map(::title)
 
     /** "Viewers also liked": the cards nearest in WTW's taste space, the user's best first. */
-    suspend fun alsoLiked(title: Title, limit: Int = 20): List<Title> =
+    override suspend fun alsoLiked(title: Title, limit: Int): List<Title> =
         api.get("rpc/also_liked?select=$TITLE_COLUMNS&p_title=${title.id}&p_limit=$limit").objects().map(::title)
 
     /** Home: titles loved or liked in WTW. */
-    suspend fun watchAgain(limit: Int = 20, kind: Kind? = null): List<Title> =
+    override suspend fun watchAgain(limit: Int, kind: Kind?): List<Title> =
         api.get("rpc/watch_again?select=$TITLE_COLUMNS&p_limit=$limit" + (kind?.let { "&p_kind=${it.db}" } ?: "")).objects().map(::title)
 
     /**
@@ -199,7 +346,7 @@ class Catalog(private val api: Api) {
      * is their WTW session). Cheap when a recent ranking exists: the server
      * keeps it. True when a new ranking was made.
      */
-    suspend fun refreshRanking(wtwToken: String): Boolean =
+    override suspend fun refreshRanking(wtwToken: String): Boolean =
         !JSONObject(api.function("rank", JSONObject().put("wtw_token", wtwToken).toString())).optBoolean("fresh")
 
     /**
@@ -207,14 +354,14 @@ class Catalog(private val api: Api) {
      * card id to the percent WTW shows, null when WTW does not score the title.
      * Cards WTW could not be asked about this time are left out.
      */
-    suspend fun wtwScores(wtwToken: String, ids: List<Long>): Map<Long, Int?> {
+    override suspend fun wtwScores(wtwToken: String, ids: List<Long>): Map<Long, Int?> {
         val body = JSONObject().put("wtw_token", wtwToken).put("title_ids", JSONArray(ids))
         val scores = JSONObject(api.function("wtw-scores", body.toString())).optJSONObject("scores") ?: return emptyMap()
         return scores.keys().asSequence().associate { it.toLong() to if (scores.isNull(it)) null else scores.getInt(it) }
     }
 
     /** One page of a category in the given order. */
-    suspend fun page(category: Category, sort: Sort, hebrew: Boolean, offset: Int, limit: Int): List<Title> =
+    override suspend fun page(category: Category, sort: Sort, hebrew: Boolean, offset: Int, limit: Int): List<Title> =
         api.get(pagePath(category, sort, hebrew, offset, limit)).objects().map(::title)
 
     /**
@@ -222,7 +369,7 @@ class Catalog(private val api: Api) {
      * Read 1,000 at a time: the REST API returns no more per call, and daily
      * shows have up to 1,500.
      */
-    suspend fun episodes(series: Title): List<Episode> {
+    override suspend fun episodes(series: Title): List<Episode> {
         val all = mutableListOf<Episode>()
         while (true) {
             val page = api.get(episodesPath(series.id, offset = all.size)).objects().map(::episode)
@@ -237,7 +384,7 @@ class Catalog(private val api: Api) {
      * [personSections]). The cast is read from the cast side: the person's
      * index makes it fast, where filtering titles by cast is not.
      */
-    suspend fun personTitles(personId: Int): List<Pair<Role, List<Title>>> = coroutineScope {
+    override suspend fun personTitles(personId: Int): List<Pair<Role, List<Title>>> = coroutineScope {
         val cast = async { api.get("title_cast?select=titles($TITLE_COLUMNS,is_primary,available)&person_id=eq.$personId").objects() }
         val crew = async { api.get(crewPath(personId)).objects() }
         val rows = cast.await().mapNotNull { r -> r.optJSONObject("titles")?.let { it to setOf(Role.Actor) } } +
@@ -254,7 +401,7 @@ class Catalog(private val api: Api) {
      * Cards whose name contains `query`, in English, Hebrew or the provider's
      * own; names starting with it first. Of one kind, or both.
      */
-    suspend fun search(query: String, hebrew: Boolean, kind: Kind? = null): List<Title> {
+    override suspend fun search(query: String, hebrew: Boolean, kind: Kind?): List<Title> {
         val q = query.replace("*", "").trim()
         if (q.isEmpty()) return emptyList()
         return coroutineScope {
@@ -268,7 +415,7 @@ class Catalog(private val api: Api) {
      * Actors, directors, writers and creators whose name contains `query` and
      * who have an available title (of `kind`): the best known first.
      */
-    suspend fun searchPeople(query: String, kind: Kind? = null): List<CastMember> {
+    override suspend fun searchPeople(query: String, kind: Kind?): List<CastMember> {
         val q = query.trim()
         if (q.length < 2) return emptyList()
         return api.get(peopleSearchPath(q, kind)).objects().map {
@@ -277,21 +424,21 @@ class Catalog(private val api: Api) {
     }
 
     /** Billed cast of a title, in order. */
-    suspend fun cast(titleId: Long): List<CastMember> =
+    override suspend fun cast(titleId: Long): List<CastMember> =
         api.get("title_cast?select=position,character,people(tmdb_id,name,profile)&title_id=eq.$titleId&order=position").objects().map {
             val p = it.getJSONObject("people")
             CastMember(p.getInt("tmdb_id"), p.getString("name"), it.text("character"), p.text("profile"))
         }
 
     /** The available copies of a title, the 4K ones first; at least the title itself. */
-    suspend fun copies(title: Title): List<Copy> {
+    override suspend fun copies(title: Title): List<Copy> {
         val fourK = categories(title.kind).filter { it.name.contains("4K", ignoreCase = true) }.map { it.id }.toSet()
         val rows = api.get("titles?select=id,ext_id,container_ext,category_ids&group_id=eq.${title.groupId ?: title.id}&available=is.true&order=id").objects()
         return copiesFrom(title, rows, fourK)
     }
 
     /** Saves where playback stopped: one row per movie, or per episode, and user. */
-    suspend fun saveProgress(titleId: Long, episodeId: Long?, positionSecs: Int, durationSecs: Int?) =
+    override suspend fun saveProgress(titleId: Long, episodeId: Long?, positionSecs: Int, durationSecs: Int?) =
         api.post(
             "progress?on_conflict=user_id,title_id,episode_id",
             progressBody(titleId, episodeId, positionSecs, durationSecs),
@@ -299,44 +446,44 @@ class Catalog(private val api: Api) {
         )
 
     /** A title's saved positions over all its copies, newest first. */
-    suspend fun progress(title: Title): List<Progress> =
+    override suspend fun progress(title: Title): List<Progress> =
         api.get("progress?select=$PROGRESS_COLUMNS,titles!inner(group_id)&titles.group_id=eq.${title.groupId ?: title.id}&order=updated_at.desc")
             .objects().map(::progress)
 
     /** Forgets the saved positions on these copies: the title leaves Continue watching and plays from the start. */
-    suspend fun clearProgress(titleIds: Collection<Long>) {
+    override suspend fun clearProgress(titleIds: Collection<Long>) {
         if (titleIds.isNotEmpty()) api.delete("progress?title_id=in.(${titleIds.joinToString(",")})")
     }
 
     /** The Continue watching row: titles with a saved position, last watched first. */
-    suspend fun continueWatching(): List<ContinueItem> =
+    override suspend fun continueWatching(): List<ContinueItem> =
         continueItems(
             api.get("progress?select=$PROGRESS_COLUMNS,titles!inner($TITLE_COLUMNS)&titles.available=is.true&order=updated_at.desc&limit=$CONTINUE_ROWS")
                 .objects(),
         ).take(CONTINUE_CARDS)
 
     /** The live categories, in the provider's order. */
-    suspend fun liveCategories(): List<LiveCategory> =
+    override suspend fun liveCategories(): List<LiveCategory> =
         api.get("categories?select=ext_id,name,name_en,name_he&kind=eq.live&order=position").objects()
             .map { LiveCategory(it.getInt("ext_id"), it.getString("name"), it.text("name_en"), it.text("name_he")) }
 
     /** The available channels by number. shortcut: one call, the API's 1,000-row cap (583 today); page it if the provider passes 1,000. */
-    suspend fun channels(): List<Channel> =
+    override suspend fun channels(): List<Channel> =
         api.get("channels?select=$CHANNEL_COLUMNS&available=is.true&order=num.nullslast,id&limit=1000").objects().map(::channel)
 
     /** The ids of the user's favourite channels. */
-    suspend fun favoriteChannels(): Set<Long> =
+    override suspend fun favoriteChannels(): Set<Long> =
         api.get("channel_prefs?select=channel_id&favorite=is.true").objects().mapTo(HashSet()) { it.getLong("channel_id") }
 
-    suspend fun setFavorite(channelId: Long, favorite: Boolean) =
+    override suspend fun setFavorite(channelId: Long, favorite: Boolean) =
         api.post("channel_prefs?on_conflict=user_id,channel_id", favoriteBody(channelId, favorite), prefer = UPSERT)
 
     /** Bumped on every watchlist change, so the Watchlist page reads it again. */
-    var watchlistVersion by mutableIntStateOf(0)
+    override var watchlistVersion by mutableIntStateOf(0)
         private set
 
     /** The user's rating and watchlist entry for a title's card. */
-    suspend fun marks(title: Title): Marks = coroutineScope {
+    override suspend fun marks(title: Title): Marks = coroutineScope {
         val rating = async { api.get("ratings?select=rating&title_id=eq.${title.cardId}").objects().firstOrNull()?.text("rating") }
         val listed = async { api.get("watchlist?select=title_id&title_id=eq.${title.cardId}").objects().isNotEmpty() }
         // Pre-filled from WTW (P4-6): the user's WTW rating shows until they rate here.
@@ -347,21 +494,21 @@ class Catalog(private val api: Api) {
     }
 
     /** Rated titles count as seen: a change reloads Home's and the sections' rows. */
-    var ratingsVersion by mutableIntStateOf(0)
+    override var ratingsVersion by mutableIntStateOf(0)
         private set
 
     /** Rates a title's card, or clears its rating with null. */
-    suspend fun setRating(title: Title, rating: Rating?) {
+    override suspend fun setRating(title: Title, rating: Rating?) {
         if (rating == null) api.delete("ratings?title_id=eq.${title.cardId}")
         else api.post("ratings?on_conflict=user_id,title_id", ratingBody(title.cardId, rating), prefer = UPSERT)
         ratingsVersion++
     }
 
     /** How many titles the kind has in all, per provider category and per genre: (tag, id) to count. */
-    suspend fun categoryCounts(kind: Kind): Map<Pair<String, Int>, Int> =
+    override suspend fun categoryCounts(kind: Kind): Map<Pair<String, Int>, Int> =
         api.get("rpc/category_counts?p_kind=${kind.db}").objects().associate { (it.getString("tag") to it.getInt("id")) to it.getInt("n") }
 
-    suspend fun setWatchlist(title: Title, on: Boolean) {
+    override suspend fun setWatchlist(title: Title, on: Boolean) {
         if (on) api.post("watchlist?on_conflict=user_id,title_id", JSONObject().put("title_id", title.cardId).toString(), prefer = "resolution=ignore-duplicates,return=minimal")
         else api.delete("watchlist?title_id=eq.${title.cardId}")
         watchlistVersion++
@@ -373,29 +520,29 @@ class Catalog(private val api: Api) {
      * that copy, the regroup makes another copy the card and the entry no longer shows, though the
      * title is still there; key them by TMDB id if that happens often.
      */
-    suspend fun watchlist(): List<Title> =
+    override suspend fun watchlist(): List<Title> =
         api.get("watchlist?select=added_at,titles!inner($TITLE_COLUMNS)&titles.available=is.true&order=added_at.desc").objects()
             .mapNotNull { it.optJSONObject("titles") }.map(::title)
 
     /** What the user hid on the Live TV page. */
-    suspend fun liveFilters(): LiveFilters = coroutineScope {
+    override suspend fun liveFilters(): LiveFilters = coroutineScope {
         val channels = async { api.get("channel_prefs?select=channel_id&hidden=is.true").objects().mapTo(HashSet()) { it.getLong("channel_id") } }
         val groups = async { api.get("live_group_prefs?select=category_id&hidden=is.true").objects().mapTo(HashSet()) { it.getInt("category_id") } }
         val radio = async { api.get("user_settings?select=show_radio").objects().firstOrNull()?.optBoolean("show_radio", true) ?: true }
         LiveFilters(channels.await(), groups.await(), radio.await())
     }
 
-    suspend fun setChannelHidden(channelId: Long, hidden: Boolean) =
+    override suspend fun setChannelHidden(channelId: Long, hidden: Boolean) =
         api.post("channel_prefs?on_conflict=user_id,channel_id", hiddenBody(channelId, hidden), prefer = UPSERT)
 
-    suspend fun setGroupHidden(categoryId: Int, hidden: Boolean) =
+    override suspend fun setGroupHidden(categoryId: Int, hidden: Boolean) =
         api.post("live_group_prefs?on_conflict=user_id,category_id", groupBody(categoryId, hidden), prefer = UPSERT)
 
-    suspend fun setShowRadio(show: Boolean) =
+    override suspend fun setShowRadio(show: Boolean) =
         api.post("user_settings?on_conflict=user_id", JSONObject().put("show_radio", show).toString(), prefer = UPSERT)
 
     /** A section's rows: its provider categories, then `extra` (genres), newest first; empty ones left out. */
-    suspend fun rows(kind: Kind, perRow: Int = 10, extra: List<Category> = emptyList()): List<Pair<Category, List<Title>>> = coroutineScope {
+    override suspend fun rows(kind: Kind, perRow: Int, extra: List<Category>): List<Pair<Category, List<Title>>> = coroutineScope {
         (categories(kind) + extra).map { c -> async { rowRequests.withPermit { c to latest(kind, c.id, perRow, c.genre) } } }
             .awaitAll()
             .filter { it.second.isNotEmpty() }

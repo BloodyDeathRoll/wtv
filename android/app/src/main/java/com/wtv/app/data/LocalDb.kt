@@ -77,10 +77,38 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
                 db.execSQL("DELETE FROM $table WHERE playlist_id = ? AND refresh_run <> ?", arrayOf(playlistId, run))
             }
             db.execSQL("UPDATE playlist SET refresh_run = ?, refreshed_at = ? WHERE id = ?", arrayOf(run, now, playlistId))
+            regroup(db, playlistId)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
+    }
+
+    /**
+     * Recomputes the cards (#56, as the server's `refresh_title_groups`): copies of a title share its TMDB id, and the
+     * lowest id of them is the card; a title without one is its own card. Run after a refresh and after matches.
+     */
+    fun regroup(playlistId: Long) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            regroup(db, playlistId)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun regroup(db: SQLiteDatabase, playlistId: Long) {
+        db.execSQL(
+            "UPDATE title SET group_id = CASE WHEN tmdb_id IS NULL THEN id ELSE (SELECT MIN(c.id) FROM title c WHERE " +
+                "c.playlist_id = title.playlist_id AND c.kind = title.kind AND c.tmdb_id = title.tmdb_id) END WHERE playlist_id = ?",
+            arrayOf(playlistId),
+        )
+        db.execSQL(
+            "UPDATE title SET group_added_at = (SELECT MAX(c.added_at) FROM title c WHERE c.group_id = title.group_id) WHERE playlist_id = ?",
+            arrayOf(playlistId),
+        )
     }
 
     /** When the playlist's lists were last written; null before the first refresh. */
@@ -306,10 +334,15 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
                 refresh_run INTEGER NOT NULL,
                 tmdb_id INTEGER,
                 match_tried_at INTEGER,
+                -- The card of this title's copies (regroup), and the newest copy's added_at.
+                group_id INTEGER,
+                group_added_at INTEGER,
                 UNIQUE (playlist_id, kind, ext_id)
             )""",
             "CREATE INDEX title_added ON title (playlist_id, kind, added_at)",
             "CREATE INDEX title_tmdb ON title (kind, tmdb_id)",
+            "CREATE INDEX title_group ON title (group_id)",
+            "CREATE INDEX card_added ON title (playlist_id, kind, group_added_at) WHERE id = group_id",
             """CREATE TABLE title_category (
                 title_id INTEGER NOT NULL REFERENCES title ON DELETE CASCADE,
                 category_id INTEGER NOT NULL REFERENCES category ON DELETE CASCADE,
