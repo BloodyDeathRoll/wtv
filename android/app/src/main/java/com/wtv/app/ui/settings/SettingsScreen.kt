@@ -62,6 +62,7 @@ import androidx.tv.material3.Text
 import com.wtv.app.AppLanguage
 import com.wtv.app.R
 import com.wtv.app.WtvApplication
+import com.wtv.app.data.Api
 import com.wtv.app.data.ApiException
 import com.wtv.app.data.Channel
 import com.wtv.app.data.GoogleSignIn
@@ -337,7 +338,18 @@ private fun AccountSection() {
     if (email == null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Button(
-                onClick = { start { app.session.signInWithGoogle(it, link = true) } },
+                onClick = {
+                    start { token ->
+                        app.session.signInWithGoogle(token, link = true)
+                        // One approval for both: an account with WTW scores (it used WTW before) connects WTW too.
+                        // Only then, so a sign-in never creates a WTW account. Best effort: Connect WTW stays.
+                        runCatching {
+                            if (Api(app.session, app.http).get("rankings?select=title_id&limit=1").length() > 0) {
+                                app.wtw.signInWithGoogle(token, link = false)
+                            }
+                        }
+                    }
+                },
                 modifier = Modifier.focusRequester(startFocus),
             ) { Text(stringResource(R.string.sign_in_google)) }
             Spacer(Modifier.width(16.dp))
