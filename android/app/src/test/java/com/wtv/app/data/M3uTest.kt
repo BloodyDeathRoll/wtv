@@ -67,6 +67,20 @@ class M3uTest {
         assertNotEquals(stableId("http://a/1.ts"), stableId("http://a/2.ts"))
     }
 
+    @Test fun aByteOrderMarkStrayTextAndANameWithAttributesInItChangeNothing() {
+        val entries = parseM3u("\uFEFF#EXTM3U\nnot an address\n#EXTINF:-1 group-title=\"G\",Foo group-title=\"X\"\nhttp://a/1.ts\n")
+        assertEquals(listOf("Foo group-title=\"X\"" to "G"), entries.map { it.name to it.group })
+    }
+
+    @Test fun anIdOutlivesANewPasswordOrTokenAndTheSameAddressIsOneEntry() {
+        assertEquals(entryKey("http://tv.example/live/u/old/100.ts"), entryKey("http://tv.example/live/u/new/100.ts"))
+        assertEquals(entryKey("https://cdn.example/a.m3u8?token=1"), entryKey("https://cdn.example/a.m3u8?token=2"))
+        assertNotEquals(entryKey("http://tv.example/live/u/p/100.ts"), entryKey("http://tv.example/movie/u/p/100.mkv"))
+        val twice = sortM3u(parseM3u("#EXTINF:-1,A\nhttp://a/x.mkv\n#EXTINF:-1,A again\nhttp://a/x.mkv\n#EXTINF:-1,No year\nhttp://a/y.mp4\n"))
+        assertEquals(2, twice.titles.size)
+        assertNull(twice.titles.single { it.name == "No year" }.year)
+    }
+
     @Test fun aLinkThatCarriesAnXtreamLoginIsAnXtreamAccount() {
         assertEquals(
             ProviderLogin("http://tv.example:8080", "me", "p@ss w"),
@@ -74,6 +88,7 @@ class M3uTest {
         )
         // A path before get.php is kept.
         assertEquals("https://tv.example/panel", xtreamLoginOf("https://tv.example/panel/get.php?username=me&password=x")?.server)
+        assertEquals("a+b", xtreamLoginOf("http://tv.example/get.php?username=me&password=a+b")?.password)
         assertNull(xtreamLoginOf("http://tv.example/playlist.m3u"))
         assertNull(xtreamLoginOf("http://tv.example/get.php?username=me"))
         assertNull(xtreamLoginOf("ftp://tv.example/get.php?username=me&password=x"))

@@ -23,13 +23,16 @@ data class M3uPlaylist(
 fun parseM3u(text: String): List<M3uEntry> {
     val out = ArrayList<M3uEntry>()
     var info: String? = null
-    for (raw in text.lineSequence()) {
+    // A byte order mark is not whitespace: it would hide the first `#EXTM3U`.
+    for (raw in text.removePrefix("\uFEFF").lineSequence()) {
         val line = raw.trim()
         when {
             line.startsWith("#EXTINF", ignoreCase = true) -> info = line
-            line.isEmpty() || line.startsWith("#") -> Unit
+            // Only an address is an entry: stray text is not a channel.
+            line.isEmpty() || line.startsWith("#") || !line.contains("://") -> Unit
             else -> {
-                val attrs = info?.let(::attributes).orEmpty()
+                // The attributes are before the name: a name with `group-title="…"` in it changes nothing.
+                val attrs = info?.let { attributes(it.substring(0, titleStart(it) ?: it.length)) }.orEmpty()
                 // The name is after the first comma outside quotes.
                 val name = info?.let(::titleOf)?.takeIf { it.isNotBlank() } ?: attrs["tvg-name"] ?: line.substringAfterLast('/')
                 out += M3uEntry(name.trim(), line, attrs["group-title"]?.trim()?.ifEmpty { null }, attrs["tvg-logo"]?.ifEmpty { null }, attrs["tvg-id"]?.ifEmpty { null })
@@ -44,11 +47,14 @@ private val ATTRIBUTE = Regex("""([A-Za-z0-9-]+)="([^"]*)"""")
 
 private fun attributes(info: String): Map<String, String> = ATTRIBUTE.findAll(info).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
 
-private fun titleOf(info: String): String? {
+private fun titleOf(info: String): String? = titleStart(info)?.let { info.substring(it + 1) }
+
+/** Where the name starts: the first comma outside quotes. */
+private fun titleStart(info: String): Int? {
     var quoted = false
     for ((i, ch) in info.withIndex()) {
         if (ch == '"') quoted = !quoted
-        if (ch == ',' && !quoted) return info.substring(i + 1)
+        if (ch == ',' && !quoted) return i
     }
     return null
 }
@@ -63,7 +69,10 @@ fun xtreamLoginOf(link: String): ProviderLogin? {
     val path = uri.rawPath.orEmpty()
     if (!path.endsWith("/get.php", ignoreCase = true)) return null
     val query = uri.rawQuery.orEmpty().split('&').mapNotNull { p ->
-        p.split('=', limit = 2).takeIf { it.size == 2 }?.let { (k, v) -> k.lowercase() to URLDecoder.decode(v, "UTF-8") }
+        p.split('=', limit = 2).takeIf { it.size == 2 }?.let { (k, v) ->
+            // Panels send passwords raw: a `+` is a plus, not a space.
+            k.lowercase() to URLDecoder.decode(v.replace("+", "%2B"), "UTF-8")
+        }
     }.toMap()
     val user = query["username"]?.takeIf { it.isNotBlank() } ?: return null
     val password = query["password"]?.takeIf { it.isNotEmpty() } ?: return null
@@ -75,6 +84,20 @@ fun xtreamLoginOf(link: String): ProviderLogin? {
 private val EPISODE = Regex("""^(.*?)[\s._-]*\bS(\d{1,3})\s*E(\d{1,4})\b""", RegexOption.IGNORE_CASE)
 
 private val VIDEO_FILE = Regex("""\.(mp4|mkv|avi|mov|m4v|wmv|flv|webm)$""", RegexOption.IGNORE_CASE)
+
+/** An Xtream-style stream address: `/live/<user>/<password>/<id>.ts`. */
+private val XTREAM_STREAM = Regex("""/(live|movie|series)/[^/]+/[^/]+/(\d+)(\.\w+)?$""", RegexOption.IGNORE_CASE)
+
+/**
+ * What an entry's id is made from: its address without what changes when a login or token does. An Xtream-style
+ * address is its host, kind and stream number; any other its host and path, without the query (where tokens go).
+ */
+internal fun entryKey(url: String): String {
+    val uri = runCatching { URI(url) }.getOrNull() ?: return url
+    val path = uri.rawPath.orEmpty()
+    XTREAM_STREAM.find(path)?.let { return "${uri.host}|${it.groupValues[1].lowercase()}|${it.groupValues[2]}" }
+    return "${uri.host}|$path"
+}
 
 /** An id from text that stays the same across refreshes: 62 bits of its FNV-1a hash, above zero. */
 internal fun stableId(text: String): Long {
@@ -108,12 +131,12 @@ fun sortM3u(entries: List<M3uEntry>): M3uPlaylist {
                 titles.getOrPut(Kind.Series to seriesId) {
                     ProviderTitle(Kind.Series, seriesId, show, posterUrl = e.logo, categoryIds = category(CategoryKind.Series, e.group))
                 }
-                val id = stableId(e.url)
+                val id = stableId(entryKey(e.url))
                 episodes.getOrPut(seriesId) { mutableListOf() } +=
                     ProviderEpisode(id, episode.groupValues[2].toInt(), episode.groupValues[3].toInt(), name = e.name, imageUrl = e.logo, containerExt = ext, url = e.url)
             }
             path.contains("/movie/", true) || ext != null -> {
-                val id = stableId(e.url)
+                val id = stableId(entryKey(e.url))
                 titles[Kind.Movie to id] = ProviderTitle(
                     Kind.Movie, id, e.name.replace(Regex("""\s*\((\d{4})\)\s*$"""), ""),
                     year = Regex("""\((\d{4})\)\s*$""").find(e.name)?.groupValues?.get(1)?.toInt()?.takeIf { it in 1880..2100 },
@@ -121,7 +144,7 @@ fun sortM3u(entries: List<M3uEntry>): M3uPlaylist {
                 )
             }
             else -> {
-                val id = stableId(e.url)
+                val id = stableId(entryKey(e.url))
                 channels[id] = ProviderChannel(id, e.name, num = channels.size + 1, logoUrl = e.logo, epgChannelId = e.tvgId, categoryIds = category(CategoryKind.Live, e.group), url = e.url)
             }
         }

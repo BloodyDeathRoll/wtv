@@ -127,11 +127,19 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
 
     /** Writes an M3U playlist (G1-7): its lists as [refresh] does, then each series' episodes, which the M3U lists too. */
     fun refreshM3u(playlistId: Long, m3u: M3uPlaylist, now: Long = System.currentTimeMillis()) {
-        refresh(playlistId, m3u.categories, m3u.titles, m3u.channels, now)
-        val ids = readableDatabase.rawQuery("SELECT ext_id, id FROM title WHERE playlist_id = ? AND kind = 'series'", arrayOf(playlistId.toString())).use { c ->
-            buildMap { while (c.moveToNext()) put(c.getLong(0), c.getLong(1)) }
+        // One transaction: the two steps' own ones nest in it.
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            refresh(playlistId, m3u.categories, m3u.titles, m3u.channels, now)
+            val ids = db.rawQuery("SELECT ext_id, id FROM title WHERE playlist_id = ? AND kind = 'series'", arrayOf(playlistId.toString())).use { c ->
+                buildMap { while (c.moveToNext()) put(c.getLong(0), c.getLong(1)) }
+            }
+            for ((series, episodes) in m3u.episodes) ids[series]?.let { replaceEpisodes(it, episodes) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
-        for ((series, episodes) in m3u.episodes) ids[series]?.let { replaceEpisodes(it, episodes) }
     }
 
     /** Writes a series' episodes as the provider gave them when its page opened; the rest of its episodes go. */
