@@ -227,6 +227,7 @@ class LocalCatalog(
 
     private suspend fun titles(where: String, vararg args: Any): List<Title> = read("SELECT $TITLE FROM title t $TMDB $where", *args, map = ::title)
 
+    // Arguments are bound as text: fine against INTEGER columns, which convert them; not against an expression.
     private suspend fun <T> read(sql: String, vararg args: Any, map: (Cursor) -> T): List<T> = withContext(Dispatchers.IO) {
         db.readableDatabase.rawQuery(sql, args.map { it.toString() }.toTypedArray()).use { c -> buildList { while (c.moveToNext()) add(map(c)) } }
     }

@@ -142,6 +142,14 @@ class LocalCatalogTest {
     }
 
     @Test
+    fun regroupingAgainChangesNothing() = runBlocking {
+        setUp()
+        val before = catalog.page(Category(0, Kind.Movie, "All", null, null, all = true), Sort.Added, false, 0, 10).map { it.id to it.groupId }
+        local.regroup(playlist)
+        assertEquals(before, catalog.page(Category(0, Kind.Movie, "All", null, null, all = true), Sort.Added, false, 0, 10).map { it.id to it.groupId })
+    }
+
+    @Test
     fun liveCategoriesAndChannelsByNumber() = runBlocking {
         setUp()
         assertEquals(listOf("Sport", "News"), catalog.liveCategories().map { it.name })

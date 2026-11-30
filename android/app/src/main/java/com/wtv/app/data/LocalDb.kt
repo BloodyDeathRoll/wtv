@@ -27,7 +27,8 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
 
     override fun onCreate(db: SQLiteDatabase) = SCHEMA.forEach(db::execSQL)
 
-    // shortcut: version 1 only; a later version adds its migration here.
+    // Version 1 is not released: the app opens no LocalDb before G1-8, so no device has the file, and its tables may
+    // still change until G1-11 ships them. From then on a change bumps VERSION and adds its migration here.
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
 
     /** Adds a playlist. `login` is the provider login sealed by the keystore, never in clear: nothing here checks it. */
@@ -86,7 +87,8 @@ class LocalDb(context: Context, name: String? = NAME) : SQLiteOpenHelper(context
 
     /**
      * Recomputes the cards (#56, as the server's `refresh_title_groups`): copies of a title share its TMDB id, and the
-     * lowest id of them is the card; a title without one is its own card. Run after a refresh and after matches.
+     * lowest id of them is the card; a title without one is its own card. Run after a refresh and after matches: a
+     * title written any other way shows nowhere until it runs (the screens read cards only).
      */
     fun regroup(playlistId: Long) {
         val db = writableDatabase
