@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DATA_DAYS, matchKey, matchTitles, MAX_TITLES, NO_MATCH_DAYS, parseTitles, type Kind, type MatchStore, type TmdbData } from './match.ts'
+import { DATA_DAYS, MATCH_DAYS, matchKey, matchTitles, MAX_TITLES, NO_MATCH_DAYS, parseTitles, type Kind, type MatchStore, type TmdbData } from './match.ts'
 import type { Tmdb, TmdbMovieFull, TmdbSeriesFull } from './tmdb.ts'
 
 const DAY = 24 * 60 * 60 * 1000
@@ -130,9 +130,43 @@ test('the same title twice in one call is searched once', async () => {
   assert.equal(calls.filter(c => c === 'movieFull 603').length, 2)
 })
 
-test('the cache key compares names as the matching does', () => {
+test('the cache key holds what decides a match, so other hints cannot change another TV\'s answer', () => {
   assert.equal(matchKey({ kind: 'movie', name: 'The Matrix (1999)', year: 1999 }), matchKey({ kind: 'movie', name: 'matrix', year: 1999 }))
   assert.notEqual(matchKey({ kind: 'movie', name: 'Matrix', year: 1999 }), matchKey({ kind: 'series', name: 'Matrix', year: 1999 }))
+  const bb = { kind: 'series' as const, name: 'Breaking Bad', year: 2008 }
+  assert.notEqual(matchKey({ ...bb, episodeCounts: { 1: 7 } }), matchKey({ ...bb, episodeCounts: { 1: 99 } }))
+  assert.equal(matchKey({ ...bb, seasonIds: [2, 1] }), matchKey({ ...bb, seasonIds: [1, 2] }))
+  // A movie's length counts only without a year.
+  assert.equal(matchKey({ kind: 'movie', name: 'X', year: 2000, durationSecs: 60 }), matchKey({ kind: 'movie', name: 'X', year: 2000, durationSecs: 9000 }))
+  assert.notEqual(matchKey({ kind: 'movie', name: 'X', year: null, durationSecs: 60 }), matchKey({ kind: 'movie', name: 'X', year: null, durationSecs: 9000 }))
+})
+
+test('a match is checked again after some weeks, so a wrong one does not last', async () => {
+  const store = memoryStore()
+  await matchTitles(fakeTmdb().tmdb, store, [{ kind: 'movie', name: 'The Matrix', year: 1999 }], 0)
+  const later = fakeTmdb()
+  await matchTitles(later.tmdb, store, [{ kind: 'movie', name: 'The Matrix', year: 1999 }], MATCH_DAYS * DAY + 1)
+  assert.ok(later.calls.some(c => c.startsWith('searchMovie')))
+})
+
+test('a series sent without season ids or episode counts is not searched, and nothing is cached for it', async () => {
+  const store = memoryStore()
+  const { tmdb, calls } = fakeTmdb()
+  assert.deepEqual(await matchTitles(tmdb, store, [{ kind: 'series', name: 'Breaking Bad', year: 2008 }], 0), [null])
+  assert.deepEqual(calls, [])
+  assert.equal(store.matchRows.size, 0)
+})
+
+test('a TMDB id TMDB does not know gives nothing', async () => {
+  assert.deepEqual(await matchTitles(fakeTmdb().tmdb, memoryStore(), [{ kind: 'movie', name: 'X', year: 2000, tmdbId: 999 }], 0), [null])
+})
+
+test('matches found before a failure are kept for the next call', async () => {
+  const store = memoryStore()
+  const { tmdb } = fakeTmdb()
+  const failing: typeof tmdb = { ...tmdb, searchMovie: async (name, year) => (/broken/.test(name) ? Promise.reject(new Error('TMDB down')) : tmdb.searchMovie(name, year)) }
+  await assert.rejects(matchTitles(failing, store, [{ kind: 'movie', name: 'The Matrix', year: 1999 }, { kind: 'movie', name: 'broken', year: 2000 }], 0))
+  assert.equal([...store.matchRows.values()].map(r => r.tmdbId).join(), '603')
 })
 
 test('a request body is checked before anything is trusted', () => {
@@ -142,6 +176,7 @@ test('a request body is checked before anything is trusted', () => {
   const s = parseTitles({ titles: [{ kind: 'series', name: 'B', season_ids: [3572, 'x', -1], episode_counts: { 1: 7, x: 2, 2: -1 } }] })
   assert.deepEqual(s?.[0]?.seasonIds, [3572])
   assert.deepEqual(s?.[0]?.episodeCounts, { 1: 7 })
+  assert.equal(parseTitles({ titles: [{ kind: 'movie', name: 'A', year: 99999 }] })?.[0]?.year, null)
   for (const bad of [null, {}, { titles: [] }, { titles: [{ kind: 'film', name: 'x' }] }, { titles: [{ kind: 'movie', name: '' }] }, { titles: Array(MAX_TITLES + 1).fill({ kind: 'movie', name: 'x' }) }]) {
     assert.equal(parseTitles(bad), null, JSON.stringify(bad)?.slice(0, 40))
   }

@@ -8,6 +8,7 @@
  */
 
 import { blank, movieCrew, seriesCrew, tmdbFields, topCast } from './tmdb-fields.ts'
+import { pool } from './pool.ts'
 import { matchMovie, matchSeries, nameKey, titleNames } from './tmdb-match.ts'
 import type { Tmdb, TmdbMovieFull, TmdbSeriesFull } from './tmdb.ts'
 
@@ -53,14 +54,29 @@ export interface MatchStore {
 export const MAX_TITLES = 50
 /** A title with no match is searched again after this: the provider may list more of it, TMDB may add it. */
 export const NO_MATCH_DAYS = 14
+/** A match is checked again after this, so a wrong one does not last. */
+export const MATCH_DAYS = 60
+/** Titles matched side by side in one call. */
+const PARALLEL = 5
 /** TMDB data is read again after this: names, images and cast change. */
 export const DATA_DAYS = 30
 const DAY_MS = 24 * 60 * 60 * 1000
 
-/** What a match is cached by: the kind, the names as compared, and the year. */
-export function matchKey(t: Pick<MatchInput, 'kind' | 'name' | 'year'>): string {
-  return `${t.kind}|${titleNames(t.name).map(nameKey).join('/')}|${t.year ?? ''}`
+/**
+ * What a match is cached by: everything that decides it, so a caller with other hints (or made-up ones) gets an
+ * answer of its own and cannot change another TV's. The names as compared and the year; for a series its season ids
+ * and episodes per season; for a movie without a year its length, to five minutes.
+ */
+export function matchKey(t: MatchInput): string {
+  const base = `${t.kind}|${titleNames(t.name).map(nameKey).join('/')}|${t.year ?? ''}`
+  if (t.kind === 'movie') return t.year === null && t.durationSecs ? `${base}|${Math.round(t.durationSecs / 300)}` : base
+  const seasons = [...(t.seasonIds ?? [])].sort((a, b) => a - b).join(',')
+  const counts = Object.entries(t.episodeCounts ?? {}).sort(([a], [b]) => Number(a) - Number(b)).map(([s, n]) => `${s}:${n}`).join(',')
+  return `${base}|${seasons}|${counts}`
 }
+
+/** A series with neither season ids nor episode counts cannot be matched (`matchSeries`): nothing to cache. */
+const hasHints = (t: MatchInput) => t.kind === 'movie' || (t.seasonIds ?? []).length > 0 || Object.keys(t.episodeCounts ?? {}).length > 0
 
 /** One answer per title, in order: its TMDB data, or null when no match was found. */
 export async function matchTitles(tmdb: Tmdb, store: MatchStore, titles: MatchInput[], now = Date.now()): Promise<(TmdbData | null)[]> {
@@ -70,21 +86,30 @@ export async function matchTitles(tmdb: Tmdb, store: MatchStore, titles: MatchIn
     const searched = asked.filter(x => !(x.t.tmdbId && x.t.tmdbId > 0))
     for (const x of asked) if (x.t.tmdbId && x.t.tmdbId > 0) ids[x.i] = x.t.tmdbId
     const cached = await store.matches(kind, [...new Set(searched.map(x => matchKey(x.t)))])
-    const found: { kind: Kind; key: string; tmdbId: number | null; at: number }[] = []
+    const fresh = (hit: { tmdbId: number | null; at: number }) => now - hit.at < (hit.tmdbId === null ? NO_MATCH_DAYS : MATCH_DAYS) * DAY_MS
+    // One search per key; a title the cache answers needs none.
+    const todo = new Map<string, MatchInput>()
     for (const x of searched) {
       const key = matchKey(x.t)
-      const hit = cached.get(key) ?? found.find(f => f.key === key)
-      if (hit && (hit.tmdbId !== null || now - hit.at < NO_MATCH_DAYS * DAY_MS)) {
-        ids[x.i] = hit.tmdbId
-        continue
-      }
-      const id = kind === 'movie'
-        ? await matchMovie(tmdb, x.t, x.t.durationSecs ?? null)
-        : await matchSeries(tmdb, { name: x.t.name, year: x.t.year, castNames: x.t.castNames ?? null }, x.t.seasonIds ?? [], x.t.episodeCounts ?? {})
-      found.push({ kind, key, tmdbId: id, at: now })
-      ids[x.i] = id
+      const hit = cached.get(key)
+      if (hit && fresh(hit)) ids[x.i] = hit.tmdbId
+      else if (hasHints(x.t)) todo.set(key, x.t)
     }
-    if (found.length > 0) await store.saveMatches(found)
+    const found = new Map<string, number | null>()
+    try {
+      await pool([...todo], PARALLEL, async ([key, t]) => {
+        found.set(key, kind === 'movie'
+          ? await matchMovie(tmdb, t, t.durationSecs ?? null)
+          : await matchSeries(tmdb, { name: t.name, year: t.year, castNames: t.castNames ?? null }, t.seasonIds ?? [], t.episodeCounts ?? {}))
+      })
+    } finally {
+      // Kept when a later search fails: the TV's next call goes on from there.
+      if (found.size > 0) await store.saveMatches([...found].map(([key, tmdbId]) => ({ kind, key, tmdbId, at: now })))
+    }
+    for (const x of searched) {
+      const key = matchKey(x.t)
+      if (found.has(key)) ids[x.i] = found.get(key)!
+    }
   }
 
   const out: (TmdbData | null)[] = new Array(titles.length).fill(null)
@@ -94,18 +119,21 @@ export async function matchTitles(tmdb: Tmdb, store: MatchStore, titles: MatchIn
     const cached = await store.data(kind, wanted)
     const fresh: { kind: Kind; tmdbId: number; data: TmdbData | null; at: number }[] = []
     const data = new Map<number, TmdbData | null>()
-    for (const id of wanted) {
+    const read = wanted.filter(id => {
       const hit = cached.get(id)
-      if (hit && now - hit.at < DATA_DAYS * DAY_MS) {
-        data.set(id, hit.data)
-        continue
-      }
-      const full = kind === 'movie' ? await tmdb.movieFull(id) : await tmdb.seriesFull(id)
-      const d = full === null ? null : tmdbData(id, kind, full)
-      fresh.push({ kind, tmdbId: id, data: d, at: now })
-      data.set(id, d)
+      if (hit && now - hit.at < DATA_DAYS * DAY_MS) data.set(id, hit.data)
+      return !data.has(id)
+    })
+    try {
+      await pool(read, PARALLEL, async id => {
+        const full = kind === 'movie' ? await tmdb.movieFull(id) : await tmdb.seriesFull(id)
+        const d = full === null ? null : tmdbData(id, kind, full)
+        fresh.push({ kind, tmdbId: id, data: d, at: now })
+        data.set(id, d)
+      })
+    } finally {
+      if (fresh.length > 0) await store.saveData(fresh)
     }
-    if (fresh.length > 0) await store.saveData(fresh)
     titles.forEach((t, i) => {
       if (t.kind === kind && ids[i] !== null) out[i] = data.get(ids[i]!) ?? null
     })
@@ -140,6 +168,7 @@ export function parseTitles(body: unknown): MatchInput[] | null {
   const list = (body as { titles?: unknown } | null)?.titles
   if (!Array.isArray(list) || list.length === 0 || list.length > MAX_TITLES) return null
   const int = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v > 0 && v < 2 ** 31 ? v : null)
+  const year = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 1880 && v <= 2100 ? v : null)
   const out: MatchInput[] = []
   for (const r of list) {
     if (typeof r !== 'object' || r === null) return null
@@ -154,7 +183,7 @@ export function parseTitles(body: unknown): MatchInput[] | null {
     out.push({
       kind: o.kind,
       name: o.name.trim(),
-      year: int(o.year),
+      year: year(o.year),
       tmdbId: int(o.tmdb_id),
       castNames: typeof o.cast === 'string' ? o.cast.slice(0, 500) : null,
       durationSecs: int(o.duration_secs),

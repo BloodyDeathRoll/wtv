@@ -22,9 +22,13 @@ const env = (name: string) => {
   return v
 }
 
+/** A body this long is refused before it is read: 50 titles need far less. */
+const MAX_BODY_BYTES = 256 * 1024
+
 const db = createDb({ url: env('SUPABASE_URL'), key: env('SUPABASE_SERVICE_ROLE_KEY') })
-const tmdb = createTmdb(env('TMDB_API_KEY'))
-const salt = env('MATCH_SALT')
+// Read on the first call: a missing secret answers 503 then, with its name in the log, not a function that cannot start.
+let tmdb: ReturnType<typeof createTmdb> | undefined
+let salt: string | undefined
 
 const list = (values: (string | number)[]) => `(${values.map(v => (typeof v === 'number' ? v : `"${v.replace(/["\\]/g, m => `\\${m}`)}"`)).join(',')})`
 
@@ -52,8 +56,13 @@ const store: MatchStore = {
   },
 }
 
+/**
+ * The caller's address, as Cloudflare in front of the functions sets it. Measured on 2026-11-30: a caller's own
+ * `X-Forwarded-For` is replaced, and its own `CF-Connecting-IP` is refused at the edge (error 1000).
+ */
 async function addressHash(req: Request): Promise<string> {
-  const address = (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || 'unknown'
+  const address = req.headers.get('cf-connecting-ip') ?? ((req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || 'unknown')
+  salt ??= env('MATCH_SALT')
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${salt}:${address}`))
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
 }
@@ -62,11 +71,13 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 Deno.serve(async req => {
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405)
+  if (Number(req.headers.get('content-length') ?? MAX_BODY_BYTES + 1) > MAX_BODY_BYTES) return json({ error: 'the body is too long' }, 413)
   const titles = parseTitles(await req.json().catch(() => null))
   if (titles === null) return json({ error: 'expected { titles: [...] }, at most 50' }, 400)
-  const [allowed] = await db.rpc<boolean>('match_call', { p_address: await addressHash(req), p_limit: CALLS_PER_MINUTE })
-  if (!allowed) return json({ error: 'too many calls; wait a minute' }, 429)
   try {
+    const [allowed] = await db.rpc<boolean>('match_call', { p_address: await addressHash(req), p_limit: CALLS_PER_MINUTE })
+    if (!allowed) return json({ error: 'too many calls; wait a minute' }, 429)
+    tmdb ??= createTmdb(env('TMDB_API_KEY'))
     return json({ results: await matchTitles(tmdb, store, titles) })
   } catch (err) {
     // TMDB or the database failed: the TV asks again later. The titles are not logged.
