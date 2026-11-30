@@ -71,6 +71,7 @@ export interface TmdbMovieFull extends Common {
 
 export interface TmdbSeriesFull extends Common {
   name: string
+  first_air_date?: string
   episode_run_time: number[]
   aggregate_credits: { cast: TmdbCastMember[]; crew?: TmdbCrewMember[] }
   created_by?: { id: number; name: string; profile_path: string | null }[]
