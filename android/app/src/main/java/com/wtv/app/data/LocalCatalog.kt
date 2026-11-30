@@ -194,10 +194,11 @@ class LocalCatalog(
     }
 
     override suspend fun progress(title: Title): List<Progress> = read(
-        "SELECT t.id, g.season, g.episode, g.position_secs, g.duration_secs FROM progress g $PROGRESS_TITLE WHERE t.group_id = ? ORDER BY g.updated_at DESC",
+        "SELECT t.id, g.season, g.episode, g.position_secs, g.duration_secs FROM progress g $PROGRESS_TITLE WHERE $CARD_OF_T = CAST(? AS INTEGER) ORDER BY g.updated_at DESC",
         title.groupId ?: title.id,
     ) { progressOf(it, 0) }
 
+    /** Forgets the positions saved on these copies; pass every copy's (`progress(title)`'s ids) to clear a card. */
     override suspend fun clearProgress(titleIds: Collection<Long>) {
         if (titleIds.isEmpty()) return
         write {
@@ -210,7 +211,7 @@ class LocalCatalog(
 
     override suspend fun continueWatching(): List<ContinueItem> {
         val rows = read(
-            "SELECT t.id, g.season, g.episode, g.position_secs, g.duration_secs, t.group_id FROM progress g $PROGRESS_TITLE " +
+            "SELECT t.id, g.season, g.episode, g.position_secs, g.duration_secs, $CARD_OF_T FROM progress g $PROGRESS_TITLE " +
                 "WHERE g.playlist_id = ? ORDER BY g.updated_at DESC LIMIT $CONTINUE_ROWS",
             playlistId,
         ) { it.getLong(5) to progressOf(it, 0) }
@@ -226,10 +227,10 @@ class LocalCatalog(
     // "Watch it again" without WTW: cards finished, last first; a series when its last stored episode is.
     override suspend fun finishedTitles(limit: Int, kind: Kind?): List<Title> {
         val done = read(
-            "SELECT t.group_id, MAX(g.updated_at) FROM progress g $PROGRESS_TITLE WHERE g.playlist_id = ?${if (kind != null) " AND g.kind = ?" else ""} " +
+            "SELECT $CARD_OF_T, MAX(g.updated_at) FROM progress g $PROGRESS_TITLE WHERE g.playlist_id = ?${if (kind != null) " AND g.kind = ?" else ""} " +
                 "AND g.duration_secs > 0 AND g.position_secs >= g.duration_secs * $FINISHED_AT AND NOT EXISTS (SELECT 1 FROM episode e " +
                 "WHERE e.title_id = t.id AND (e.season > g.season OR (e.season = g.season AND e.number > g.episode))) " +
-                "GROUP BY t.group_id ORDER BY 2 DESC LIMIT $limit",
+                "GROUP BY 1 ORDER BY 2 DESC LIMIT $limit",
             *listOfNotNull<Any>(playlistId, kind?.db).toTypedArray(),
         ) { it.getLong(0) }
         if (done.isEmpty()) return emptyList()
@@ -246,7 +247,8 @@ class LocalCatalog(
 
     override suspend fun marks(title: Title): Marks = Marks(
         rating = null,
-        onWatchlist = read("SELECT 1 FROM watchlist w $WATCHLIST_TITLE WHERE t.id = ?", title.cardId) { true }.isNotEmpty(),
+        // By the card's group: an entry made while another copy was the card counts too.
+        onWatchlist = read("SELECT 1 FROM watchlist w $WATCHLIST_TITLE WHERE $CARD_OF_T = CAST(? AS INTEGER)", title.cardId) { true }.isNotEmpty(),
     )
 
     override suspend fun setWatchlist(title: Title, on: Boolean) {
@@ -255,7 +257,7 @@ class LocalCatalog(
                 it.execSQL("INSERT OR IGNORE INTO watchlist SELECT playlist_id, kind, ext_id, ? FROM title WHERE id = ?", arrayOf<Any?>(System.currentTimeMillis(), title.cardId))
             } else {
                 it.execSQL(
-                    "DELETE FROM watchlist WHERE EXISTS (SELECT 1 FROM title t WHERE t.id = ? AND t.playlist_id = watchlist.playlist_id " +
+                    "DELETE FROM watchlist WHERE EXISTS (SELECT 1 FROM title t WHERE $CARD_OF_T = CAST(? AS INTEGER) AND t.playlist_id = watchlist.playlist_id " +
                         "AND t.kind = watchlist.kind AND t.ext_id = watchlist.title_ext_id)",
                     arrayOf<Any?>(title.cardId),
                 )
@@ -267,7 +269,7 @@ class LocalCatalog(
     // A title the provider dropped is left out, as on the server; its entry comes back with it. An entry made on a copy
     // that is no longer the card shows as its card.
     override suspend fun watchlist(): List<Title> {
-        val cards = read("SELECT t.group_id FROM watchlist w $WATCHLIST_TITLE WHERE w.playlist_id = ? ORDER BY w.added_at DESC", playlistId) { it.getLong(0) }.distinct()
+        val cards = read("SELECT $CARD_OF_T FROM watchlist w $WATCHLIST_TITLE WHERE w.playlist_id = ? ORDER BY w.added_at DESC", playlistId) { it.getLong(0) }.distinct()
         if (cards.isEmpty()) return emptyList()
         val byId = titles("WHERE t.id IN (${cards.joinToString(",")})").associateBy { it.id }
         return cards.mapNotNull { byId[it] }
@@ -318,7 +320,6 @@ class LocalCatalog(
         }
     }
 
-
     // ── What needs WTW: hidden in Goal 1 (G1-10), by TMDB key in Goal 2 ──
 
     override suspend fun topPicks(limit: Int): List<Title> = emptyList()
@@ -347,13 +348,13 @@ class LocalCatalog(
 
     private suspend fun titles(where: String, vararg args: Any): List<Title> = read("SELECT $TITLE FROM title t $TMDB $where", *args, map = ::title)
 
-    // Arguments are bound as text: fine against INTEGER columns, which convert them; not against an expression.
     private suspend fun write(block: (android.database.sqlite.SQLiteDatabase) -> Unit) = withContext(Dispatchers.IO) { block(db.writableDatabase) }
 
     /** The longs of the first row of `sql`. */
     private fun longs(sql: String, vararg args: Any): List<Long> =
         db.readableDatabase.rawQuery(sql, args.map { it.toString() }.toTypedArray()).use { c -> if (c.moveToFirst()) List(c.columnCount) { c.getLong(it) } else error("not found") }
 
+    // Arguments are bound as text: fine against INTEGER columns, which convert them; not against an expression.
     private suspend fun <T> read(sql: String, vararg args: Any, map: (Cursor) -> T): List<T> = withContext(Dispatchers.IO) {
         db.readableDatabase.rawQuery(sql, args.map { it.toString() }.toTypedArray()).use { c -> buildList { while (c.moveToNext()) add(map(c)) } }
     }
@@ -370,6 +371,8 @@ class LocalCatalog(
         const val PROGRESS_TITLE = "JOIN title t ON t.playlist_id = g.playlist_id AND t.kind = g.kind AND t.ext_id = g.title_ext_id"
         const val WATCHLIST_TITLE = "JOIN title t ON t.playlist_id = w.playlist_id AND t.kind = w.kind AND t.ext_id = w.title_ext_id"
         const val SHOW_RADIO = "show_radio"
+        /** A title row's card: its group, or itself before the first regroup. */
+        const val CARD_OF_T = "COALESCE(t.group_id, t.id)"
         /** Rows read for Continue watching (a series has one per episode watched), and the cards it shows. */
         const val CONTINUE_ROWS = 200
         const val CONTINUE_CARDS = 20

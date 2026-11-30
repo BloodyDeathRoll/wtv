@@ -5,8 +5,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.wtv.app.data.Category
 import com.wtv.app.data.CategoryKind
 import com.wtv.app.data.Kind
-import com.wtv.app.data.LocalCatalog
 import com.wtv.app.data.LiveFilters
+import com.wtv.app.data.LocalCatalog
 import com.wtv.app.data.LocalDb
 import com.wtv.app.data.PlaylistKind
 import com.wtv.app.data.ProviderCategory
@@ -184,7 +184,19 @@ class LocalCatalogTest {
         refreshList()
         assertEquals(1, catalog.continueWatching().size)
 
-        catalog.clearProgress(catalog.progress(series).map { it.titleId })
+        // A series whose last episode is finished is watched again (the rows came back with new ids).
+        val series2 = catalog.search("breaking", hebrew = false).single()
+        val matrix2 = catalog.search("matrix", hebrew = false).single()
+        local.replaceEpisodes(series2.id, listOf(ProviderEpisode(500, 1, 1), ProviderEpisode(501, 1, 2)))
+        catalog.saveProgress(series2.id, catalog.episodes(series2).last().id, 3000, 3000)
+        assertEquals(listOf(series2.id, matrix2.id), catalog.finishedTitles(10, null).map { it.id })
+
+        // Before a regroup a new title is its own card.
+        db.execSQL("UPDATE title SET group_id = NULL WHERE id = ?", arrayOf(series2.id))
+        assertEquals(series2.id, catalog.continueWatching().first().title.id)
+        local.regroup(playlist)
+
+        catalog.clearProgress(catalog.progress(series2).map { it.titleId })
         assertEquals(emptyList<Long>(), catalog.continueWatching().map { it.title.id })
     }
 
@@ -197,6 +209,13 @@ class LocalCatalogTest {
         assertEquals(true, catalog.marks(matrix).onWatchlist)
         assertEquals(listOf(matrix.id), catalog.watchlist().map { it.id })
         assertEquals(1, catalog.watchlistVersion)
+        catalog.setWatchlist(matrix, false)
+        assertEquals(emptyList<Long>(), catalog.watchlist().map { it.id })
+
+        // An entry made on a copy that is no longer the card: shown, marked and removed by the card.
+        db.execSQL("INSERT INTO watchlist SELECT playlist_id, kind, ext_id, 0 FROM title WHERE ext_id = 2 AND kind = 'movie'")
+        assertEquals(listOf(matrix.id), catalog.watchlist().map { it.id })
+        assertEquals(true, catalog.marks(matrix).onWatchlist)
         catalog.setWatchlist(matrix, false)
         assertEquals(emptyList<Long>(), catalog.watchlist().map { it.id })
 
