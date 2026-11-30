@@ -76,6 +76,11 @@ class M3uTest {
         assertEquals(entryKey("http://tv.example/live/u/old/100.ts"), entryKey("http://tv.example/live/u/new/100.ts"))
         assertEquals(entryKey("https://cdn.example/a.m3u8?token=1"), entryKey("https://cdn.example/a.m3u8?token=2"))
         assertNotEquals(entryKey("http://tv.example/live/u/p/100.ts"), entryKey("http://tv.example/movie/u/p/100.mkv"))
+        // What java.net.URI refuses: an underscore host, a space, `|User-Agent=` after the address.
+        assertEquals("my_host.example" to "/live/u/p/7.ts", hostAndPath("http://my_host.example/live/u/p/7.ts|User-Agent=VLC"))
+        assertNotEquals(entryKey("http://a_1.example/live/u/p/7.ts"), entryKey("http://a_2.example/live/u/p/7.ts"))
+        val odd = sortM3u(parseM3u("#EXTINF:-1,My film\nhttp://h_x.example/movie/u/p/9.mkv|Referer=x\n#EXTINF:-1,Spaced\nhttp://h.example/files/My Film.mp4\n"))
+        assertEquals(listOf(Kind.Movie, Kind.Movie), odd.titles.map { it.kind })
         val twice = sortM3u(parseM3u("#EXTINF:-1,A\nhttp://a/x.mkv\n#EXTINF:-1,A again\nhttp://a/x.mkv\n#EXTINF:-1,No year\nhttp://a/y.mp4\n"))
         assertEquals(2, twice.titles.size)
         assertNull(twice.titles.single { it.name == "No year" }.year)

@@ -93,11 +93,19 @@ private val XTREAM_STREAM = Regex("""/(live|movie|series)/[^/]+/[^/]+/(\d+)(\.\w
  * address is its host, kind and stream number; any other its host and path, without the query (where tokens go).
  */
 internal fun entryKey(url: String): String {
-    val uri = runCatching { URI(url) }.getOrNull() ?: return url
-    val path = uri.rawPath.orEmpty()
-    XTREAM_STREAM.find(path)?.let { return "${uri.host}|${it.groupValues[1].lowercase()}|${it.groupValues[2]}" }
-    return "${uri.host}|$path"
+    val (host, path) = hostAndPath(url)
+    XTREAM_STREAM.find(path)?.let { return "$host|${it.groupValues[1].lowercase()}|${it.groupValues[2]}" }
+    return "$host|$path"
 }
+
+/**
+ * An address's host and path, read by pattern: M3U addresses often hold what `java.net.URI` refuses (an underscore in
+ * the host, a space, `|User-Agent=…` after the address). The path ends at `?`, `#` or `|`.
+ */
+internal fun hostAndPath(url: String): Pair<String, String> =
+    ADDRESS.find(url.trim())?.let { it.groupValues[1].lowercase() to it.groupValues[2] } ?: ("" to url.trim().substringBefore('?').substringBefore('|'))
+
+private val ADDRESS = Regex("""^[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/?#|]*@)?([^/?#|]+)([^?#|]*)""")
 
 /** An id from text that stays the same across refreshes: 62 bits of its FNV-1a hash, above zero. */
 internal fun stableId(text: String): Long {
@@ -121,7 +129,7 @@ fun sortM3u(entries: List<M3uEntry>): M3uPlaylist {
     val channels = LinkedHashMap<Long, ProviderChannel>()
     val episodes = LinkedHashMap<Long, MutableList<ProviderEpisode>>()
     for (e in entries) {
-        val path = runCatching { URI(e.url).path }.getOrNull().orEmpty()
+        val path = hostAndPath(e.url).second
         val episode = EPISODE.find(e.name)
         val ext = VIDEO_FILE.find(path)?.groupValues?.get(1)?.lowercase()
         when {
