@@ -8,6 +8,7 @@
  */
 
 import { blank, movieCrew, seriesCrew, tmdbFields, topCast } from './tmdb-fields.ts'
+import { createHash } from 'node:crypto'
 import { pool } from './pool.ts'
 import { matchMovie, matchSeries, nameKey, titleNames } from './tmdb-match.ts'
 import type { Tmdb, TmdbMovieFull, TmdbSeriesFull } from './tmdb.ts'
@@ -79,17 +80,13 @@ export function matchKey(t: MatchInput): string {
     const counts = Object.entries(t.episodeCounts ?? {}).sort(([a], [b]) => Number(a) - Number(b)).map(([s, n]) => `${s}:${n}`).join(',')
     hints = `${seasons}|${counts}|${(t.castNames ?? '').trim().toLowerCase()}`
   }
-  return `${t.kind}|${t.year ?? ''}|${hash(`${names}|${hints}`)}`
+  // JSON keeps a `|` in a name from moving the line between the parts.
+  return `${t.kind}|${t.year ?? ''}|${hash(JSON.stringify([names, hints]))}`
 }
 
-/** 64 bits of FNV-1a over UTF-16 units, as hex: two seeds. Enough to tell apart the titles of one kind and year. */
+/** 128 bits of SHA-256, as hex: a made-up title cannot be made to share a real title's key. */
 function hash(text: string): string {
-  const one = (seed: number) => {
-    let h = seed
-    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0
-    return h.toString(16).padStart(8, '0')
-  }
-  return one(0x811c9dc5) + one(0x01000193)
+  return createHash('sha256').update(text).digest('hex').slice(0, 32)
 }
 
 /** A series with neither season ids nor episode counts cannot be matched (`matchSeries`): nothing to cache. */
