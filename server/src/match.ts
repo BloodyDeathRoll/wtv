@@ -64,15 +64,32 @@ const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
  * What a match is cached by: everything that decides it, so a caller with other hints (or made-up ones) gets an
- * answer of its own and cannot change another TV's. The names as compared and the year; for a series its season ids
- * and episodes per season; for a movie without a year its length, to five minutes.
+ * answer of its own and cannot change another TV's. The names as compared and the year; for a series its season ids,
+ * episodes per season and cast (its cast search); for a movie without a year its length, to five minutes. Hashed, so
+ * 50 keys fit in one lookup's address. (A movie with a year falls back to its length only when TMDB has no release
+ * year: rare, and left out.)
  */
 export function matchKey(t: MatchInput): string {
-  const base = `${t.kind}|${titleNames(t.name).map(nameKey).join('/')}|${t.year ?? ''}`
-  if (t.kind === 'movie') return t.year === null && t.durationSecs ? `${base}|${Math.round(t.durationSecs / 300)}` : base
-  const seasons = [...(t.seasonIds ?? [])].sort((a, b) => a - b).join(',')
-  const counts = Object.entries(t.episodeCounts ?? {}).sort(([a], [b]) => Number(a) - Number(b)).map(([s, n]) => `${s}:${n}`).join(',')
-  return `${base}|${seasons}|${counts}`
+  const names = titleNames(t.name).map(nameKey).join('/')
+  let hints = ''
+  if (t.kind === 'movie') {
+    if (t.year === null && t.durationSecs) hints = String(Math.round(t.durationSecs / 300))
+  } else {
+    const seasons = [...(t.seasonIds ?? [])].sort((a, b) => a - b).join(',')
+    const counts = Object.entries(t.episodeCounts ?? {}).sort(([a], [b]) => Number(a) - Number(b)).map(([s, n]) => `${s}:${n}`).join(',')
+    hints = `${seasons}|${counts}|${(t.castNames ?? '').trim().toLowerCase()}`
+  }
+  return `${t.kind}|${t.year ?? ''}|${hash(`${names}|${hints}`)}`
+}
+
+/** 64 bits of FNV-1a over UTF-16 units, as hex: two seeds. Enough to tell apart the titles of one kind and year. */
+function hash(text: string): string {
+  const one = (seed: number) => {
+    let h = seed
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0
+    return h.toString(16).padStart(8, '0')
+  }
+  return one(0x811c9dc5) + one(0x01000193)
 }
 
 /** A series with neither season ids nor episode counts cannot be matched (`matchSeries`): nothing to cache. */

@@ -136,6 +136,9 @@ test('the cache key holds what decides a match, so other hints cannot change ano
   const bb = { kind: 'series' as const, name: 'Breaking Bad', year: 2008 }
   assert.notEqual(matchKey({ ...bb, episodeCounts: { 1: 7 } }), matchKey({ ...bb, episodeCounts: { 1: 99 } }))
   assert.equal(matchKey({ ...bb, seasonIds: [2, 1] }), matchKey({ ...bb, seasonIds: [1, 2] }))
+  // The cast is searched when the names fail: a call without it cannot answer for one with it.
+  assert.notEqual(matchKey({ ...bb, seasonIds: [3572] }), matchKey({ ...bb, seasonIds: [3572], castNames: 'Bryan Cranston' }))
+  assert.ok(matchKey({ ...bb, name: 'x'.repeat(300), seasonIds: Array.from({ length: 100 }, (_, i) => 1000 + i) }).length < 40)
   // A movie's length counts only without a year.
   assert.equal(matchKey({ kind: 'movie', name: 'X', year: 2000, durationSecs: 60 }), matchKey({ kind: 'movie', name: 'X', year: 2000, durationSecs: 9000 }))
   assert.notEqual(matchKey({ kind: 'movie', name: 'X', year: null, durationSecs: 60 }), matchKey({ kind: 'movie', name: 'X', year: null, durationSecs: 9000 }))
