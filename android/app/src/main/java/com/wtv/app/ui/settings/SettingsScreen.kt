@@ -126,9 +126,9 @@ fun SettingsScreen(firstFocus: FocusRequester, providerFirst: Boolean = false, o
         // WTV has no playlists; the public player has no sign-in and no WTW.
         if (BuildConfig.PUBLIC) {
             PlaylistsSection(onAddPlaylist)
-        } else {
-            AccountSection()
+            Spacer(Modifier.height(32.dp))
         }
+        AccountSection()
         Spacer(Modifier.height(32.dp))
         CategoriesSection()
         LiveSection()
@@ -253,6 +253,7 @@ private fun LiveSection() {
  * WTW is a separate step, for people who already use WTW: signing in to WTW
  * with a new Google account would create a WTW account, and WTV never writes
  * to WTW. The page is rebuilt afterwards, so every screen reads as the new user.
+ * WTV Player has only Connect WTW (G2-6): one code signs in to both.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -266,6 +267,8 @@ private fun AccountSection() {
     var confirmWtw by remember { mutableStateOf(false) }
     // A WTW session left without a WTV one (an interrupted sign-out) is ended, not shown.
     LaunchedEffect(Unit) { if (email == null && wtwEmail != null) app.wtw.signOut() }
+    // WTV Player (G2-6): one Google code connects both, so a server session without WTW (an interrupted connect) ends.
+    LaunchedEffect(Unit) { if (BuildConfig.PUBLIC && email != null && wtwEmail == null) app.session.signOut() }
     var code by remember { mutableStateOf<GoogleSignIn.Code?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
@@ -337,6 +340,42 @@ private fun AccountSection() {
                 },
                 modifier = Modifier.focusRequester(cancelFocus),
             ) { Text(stringResource(R.string.cancel)) }
+        }
+        return
+    }
+    if (BuildConfig.PUBLIC) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (email != null && wtwEmail != null) {
+                Note(stringResource(R.string.wtw_connected, wtwEmail))
+                Spacer(Modifier.width(24.dp))
+                Button(onClick = {
+                    scope.launch(NonCancellable) {
+                        app.session.signOut()
+                        app.wtw.signOut()
+                        (context as? Activity)?.recreate()
+                    }
+                }) { Text(stringResource(R.string.sign_out_wtw)) }
+            } else {
+                Button(
+                    onClick = {
+                        if (!confirmWtw) {
+                            confirmWtw = true
+                        } else {
+                            // One approval signs in to both: our server (for the ranking) and WTW.
+                            start { token ->
+                                app.session.signInWithGoogle(token, link = false)
+                                app.wtw.signInWithGoogle(token, link = false)
+                            }
+                        }
+                    },
+                    modifier = Modifier.focusRequester(startFocus),
+                ) { Text(stringResource(if (confirmWtw) R.string.connect_wtw_confirm else R.string.connect_wtw)) }
+                Spacer(Modifier.width(16.dp))
+                Column {
+                    Note(stringResource(R.string.connect_wtw_hint))
+                    error?.let { Note(stringResource(R.string.sign_in_failed, it)) }
+                }
+            }
         }
         return
     }
