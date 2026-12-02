@@ -140,6 +140,7 @@
     <string name="update_none">You have the newest version</string>
     <string name="update_out">Version %1$s is out</string>
     <string name="update_now">Update</string>
+    <string name="update_cannot_open">Could not open the store</string>
     <string name="update_failed">Could not check: %1$s</string>
     <string name="edit">Edit</string>
     <string name="sign_out_wtw">Disconnect WTW</string>

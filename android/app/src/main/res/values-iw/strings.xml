@@ -139,6 +139,7 @@
     <string name="update_none">מותקנת הגרסה החדשה ביותר</string>
     <string name="update_out">גרסה %1$s זמינה</string>
     <string name="update_now">עדכון</string>
+    <string name="update_cannot_open">לא ניתן לפתוח את החנות</string>
     <string name="update_failed">הבדיקה נכשלה: %1$s</string>
     <string name="edit">עריכה</string>
     <string name="sign_out_wtw">ניתוק WTW</string>

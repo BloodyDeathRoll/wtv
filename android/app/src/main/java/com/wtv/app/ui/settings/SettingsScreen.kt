@@ -184,6 +184,7 @@ private fun UpdateCheck() {
     val upToDate = stringResource(R.string.update_none)
     val failed = stringResource(R.string.update_failed)
     val out = stringResource(R.string.update_out)
+    val cannotOpen = stringResource(R.string.update_cannot_open)
     Row(verticalAlignment = Alignment.CenterVertically) {
         val release = newer
         if (release == null) {
@@ -204,12 +205,15 @@ private fun UpdateCheck() {
             }) { Text(stringResource(R.string.update_check)) }
         } else {
             Button(onClick = {
-                // The TV's store opens the app's page, where Update is.
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    .onFailure { status = failed.format(it.message) }
+                // The TV's store opens the app's page, where Update is; without a store app, its web page.
+                val web = "https://play.google.com/store/apps/details?id=${context.packageName}"
+                val opened = listOf(release.url, web).any { url ->
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+                }
+                if (!opened) status = cannotOpen
             }) { Text(stringResource(R.string.update_now)) }
         }
-        val note = if (checking) stringResource(R.string.update_checking) else release?.let { out.format(it.version) } ?: status
+        val note = if (checking) stringResource(R.string.update_checking) else status ?: release?.let { out.format(it.version) }
         note?.let {
             Spacer(Modifier.width(16.dp))
             Text(it, style = MaterialTheme.typography.bodyMedium, color = WtvColors.TextSecondary)
