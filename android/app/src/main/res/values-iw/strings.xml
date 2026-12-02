@@ -114,12 +114,12 @@
     <string name="setting_hidden_hint">בחירה מחזירה את הפריט</string>
     <string name="live_next">בהמשך  %1$s  %2$s</string>
     <string name="live_earlier">תוכניות קודמות</string>
-    <string name="live_earlier_hint">▲  תוכניות קודמות    ▼  לוח שידורים    ◀ ▶  ערוצים    OK  רשימת ערוצים    OK ארוך  השהיה</string>
+    <string name="live_earlier_hint">▲  תוכניות קודמות    ▼  לוח שידורים    ◀ ▶  ערוצים    OK  השהיה    OK ארוך  רשימת ערוצים</string>
     <string name="live_paused_behind">מושהה · %1$s מאחורי השידור החי</string>
     <string name="live_behind">%1$s מאחורי השידור החי · כפתור חזרה מחזיר לשידור החי</string>
     <string name="live_pause_ran_out">חזרה לשידור החי: ההשהיה הייתה ארוכה ממה שהאפליקציה שומרת</string>
     <string name="live_pause_limit">ממשיך לנגן: בערוץ הזה השהיה נמשכת עד שעה</string>
-    <string name="live_guide_hint">▼  לוח שידורים    ◀ ▶  ערוצים    OK  רשימת ערוצים    OK ארוך  השהיה</string>
+    <string name="live_guide_hint">▼  לוח שידורים    ◀ ▶  ערוצים    OK  השהיה    OK ארוך  רשימת ערוצים</string>
     <string name="live_guide">בהמשך בערוץ</string>
     <string name="live_guide_failed">לא ניתן לטעון את לוח השידורים</string>
     <string name="live_no_guide">אין לוח שידורים לערוץ הזה</string>
