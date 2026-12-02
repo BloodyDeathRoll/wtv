@@ -264,6 +264,14 @@ class Catalog {
 
   Future<List<JsonObject>> _rows(String path) async => (await _api.get(path)).objects();
 
+  /// The desktop's newest release, from the server's `app_versions`; null when it lists none.
+  Future<({String version, int code, String url})?> latestRelease() async {
+    final rows = await _rows('app_versions?app=eq.desktop&select=version,code,url');
+    if (rows.isEmpty) return null;
+    final o = rows.first;
+    return (version: o.getString('version'), code: o.getInt('code'), url: o.getString('url'));
+  }
+
   Future<List<Title>> _titles(String path) async => [for (final o in await _rows(path)) title(o)];
 
   Future<List<Category>> categories(Kind kind) => _categoriesLock.run(

@@ -1,4 +1,6 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../app_language.dart';
 import '../../config.dart';
@@ -656,7 +658,8 @@ class _SettingField extends StatelessWidget {
   }
 }
 
-/// TMDB's required credit (logo and notice) and the app version. It takes the focus so the arrow keys can scroll it into view.
+/// TMDB's required credit (logo and notice), the app version and Check for updates. It takes the focus so the arrow
+/// keys can scroll it into view; the arrow toward the button (Right, Left in Hebrew) goes on to it.
 class _AboutSection extends StatefulWidget {
   const _AboutSection();
 
@@ -666,14 +669,85 @@ class _AboutSection extends StatefulWidget {
 
 class _AboutSectionState extends State<_AboutSection> {
   var _focused = false;
+  // Out of Up/Down's reach: inside About's box, the rows would take it for About. Right and Left lead to it.
+  final _button = FocusNode(skipTraversal: true);
+  var _checking = false;
+  // What the last check found: a newer release, the newest already, or why it failed.
+  ({String version, int code, String url})? _newer;
+  var _newest = false;
+  String? _failure;
+  // The release page did not open: not an https link, or nothing on this computer opens links.
+  var _notOpened = false;
+
+  @override
+  void dispose() {
+    _button.dispose();
+    super.dispose();
+  }
+
+  Future<void> _check() async {
+    if (_checking) return;
+    setState(() {
+      _checking = true;
+      _newer = null;
+      _newest = false;
+      _failure = null;
+    });
+    try {
+      final latest = await services.catalog.latestRelease();
+      if (!mounted) return;
+      setState(() => latest != null && latest.code > appBuild ? _newer = latest : _newest = true);
+    } catch (e) {
+      // Also an odd row (a TypeError): a failed check, said as one.
+      if (mounted) setState(() => _failure = '$e');
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  /// Opens the release page; only an https link, since the row's link is handed to the system as is.
+  Future<void> _open(String url) async {
+    final uri = Uri.tryParse(url);
+    var opened = false;
+    try {
+      opened = uri != null && uri.scheme == 'https' && await launchUrl(uri);
+    } catch (_) {
+      // No way to open links here: said below.
+    }
+    if (mounted) setState(() => _notOpened = !opened);
+  }
+
+  // The button is beside the version, not below it: Down on About stays, as on the page's last row.
+  KeyEventResult _keys(FocusNode about, KeyEvent event) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final key = event.logicalKey;
+    final toButton = about.hasPrimaryFocus && key == (rtl ? LogicalKeyboardKey.arrowLeft : LogicalKeyboardKey.arrowRight);
+    final back = _button.hasPrimaryFocus && key == (rtl ? LogicalKeyboardKey.arrowRight : LogicalKeyboardKey.arrowLeft);
+    if (!toButton && !back) return KeyEventResult.ignored;
+    if (event is! KeyUpEvent) (toButton ? _button : about).requestFocus();
+    return KeyEventResult.handled;
+  }
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context)!;
     final text = Theme.of(context).textTheme;
     final secondary = text.bodyMedium!.copyWith(color: WtvColors.textSecondary);
+    final newer = _newer;
+    final note = _checking
+        ? l.updateChecking
+        : _notOpened
+        ? l.updateCannotOpen
+        : newer != null
+        ? l.updateOut(newer.version)
+        : _failure != null
+        ? l.updateFailed(_failure!)
+        : _newest
+        ? l.updateNone
+        : null;
     return Focus(
       onFocusChange: (focused) => setState(() => _focused = focused),
+      onKeyEvent: _keys,
       child: Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
@@ -690,7 +764,18 @@ class _AboutSectionState extends State<_AboutSection> {
             ),
             Image.asset('assets/tmdb_logo.png', height: 20, semanticLabel: 'TMDB'),
             Text(l.aboutTmdb, style: secondary),
-            Text(l.aboutVersion(appVersion), style: secondary),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 16,
+              children: [
+                Text(l.aboutVersion(appVersion), style: secondary),
+                newer == null
+                    ? ActionButton(label: l.updateCheck, focusNode: _button, onPressed: _check)
+                    // The release page: desktop builds are on a draft release, which the browser's GitHub sign-in opens.
+                    : ActionButton(label: l.updateNow, focusNode: _button, onPressed: () => _open(newer.url)),
+                if (note != null) Flexible(child: Text(note, style: secondary)),
+              ],
+            ),
           ],
         ),
       ),
