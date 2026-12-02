@@ -196,7 +196,8 @@ run each.
     agree, so the archive keeps positions from its start.
 - **The TV remote** (GOTV RCU, key map `Vendor_0525_Product_0001.kl`) has no
   play or pause key: the D-pad, OK, Back, Home, volume, channel up and down,
-  and the numbers. So O1: a pause is OK held.
+  and the numbers. So O1: a pause is OK held (changed on 2026-12-02 to a short
+  OK; see O1 in section 3).
 
 What this settles for the TV app: a pause holds 50 s in Media3, about as
 long as mpv's memory held (62 s); past that, channels with an archive play on
@@ -315,7 +316,7 @@ On 2026-11-29, with mpv 0.41 outside the app, then in the app window.
 
 | # | Point | Decide by |
 |---|---|---|
-| O1 | Decided on 2026-11-29: the TV remote has no play or pause key (P7-1), so on live a short OK opens the channel list as today, and OK held for about a second pauses. Behind live a short OK plays and pauses, as in catch-up | Settled |
+| O1 | Decided on 2026-11-29: the TV remote has no play or pause key (P7-1), so on live a short OK opens the channel list as today, and OK held for about a second pauses. Behind live a short OK plays and pauses, as in catch-up. **Changed 2026-12-02** (Shahar: the hold was not intuitive): a short OK pauses and plays, OK held opens the channel list | Settled |
 | O2 | Decided on 2026-11-29: a pause on a channel without an archive lasts up to an hour (2.2 to 2.6 GB on disk on the channels measured), and then the picture plays on by itself. A full disk is not measured yet | Settled |
 | O3 | Decided on 2026-11-29: no pause on channels without an archive until the pause is kept on disk. mpv in the desktop app held 62 s of a paused stream in memory, too short to be of use. Desktop: kept on disk since D5-2. TV: Phase 8 | Settled |
 

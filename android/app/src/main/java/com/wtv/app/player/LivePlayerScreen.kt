@@ -99,12 +99,12 @@ import kotlinx.coroutines.delay
  * the programme it is, and stays while paused. Back (or a channel change)
  * returns to live.
  *
- * Pause, on channels that keep an archive: OK held pauses the live picture (a
- * short OK opens the channel list, as before), and the remote's play and pause
- * keys do too. The picture is then behind live: the banner says how far and
- * stays while paused, OK plays and pauses, Left and Right step as in
- * catch-up, and Back returns to live. So does a step forward near live. The
- * remote has no play key (P7-1), so OK held is the way.
+ * Pause: a short OK pauses the live picture, and the remote's play and pause
+ * keys do too; OK held opens the channel list (decided 2026-12-02: the hold to
+ * pause was not found). Where live cannot pause, a short OK shows the banner.
+ * The picture is then behind live: the banner says how far and stays while
+ * paused, OK plays and pauses, Left and Right step as in catch-up, and Back
+ * returns to live. So does a step forward near live.
  *
  * Media3 holds 50 s of a paused stream. Past what it holds, the picture comes
  * from the provider's archive of the channel, asked as a file of known length
@@ -540,7 +540,8 @@ fun LivePlayerScreen(
         }
     }
 
-    // OK is read on its release: held, it pauses instead of opening the list.
+    // OK is read on its release: short, it pauses or plays; held, it opens the list. On the release, so the list
+    // does not get the key's release as a click.
     var okDown by remember { mutableStateOf(false) }
     var okHeld by remember { mutableStateOf(false) }
 
@@ -579,14 +580,13 @@ fun LivePlayerScreen(
             .onKeyEvent {
                 if (numbers.key(it.nativeKeyEvent)) return@onKeyEvent true
                 val ok = it.nativeKeyEvent.keyCode.let { k -> k == AndroidKeyEvent.KEYCODE_DPAD_CENTER || k == AndroidKeyEvent.KEYCODE_ENTER }
-                // A release of OK whose press was here: short, the channel list (in catch-up and behind live,
-                // pause and play); held, the pause was done on the hold.
+                // A release of OK whose press was here: held, the channel list; short, pause and play.
                 if (ok && it.type == KeyEventType.KeyUp && !panelOpen && okDown) {
                     okDown = false
                     when {
-                        okHeld -> Unit
-                        catchup != null || behind -> toggle()
-                        else -> open(LivePanel.Channels)
+                        okHeld -> open(LivePanel.Channels)
+                        catchup != null || behind || canPause() -> toggle()
+                        else -> bannerAt++
                     }
                     return@onKeyEvent true
                 }
@@ -604,16 +604,14 @@ fun LivePlayerScreen(
                         true
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_DOWN -> open(LivePanel.Guide).let { true }
-                    // OK: acted on at its release (above); held, live on a channel with an archive pauses.
+                    // OK: acted on at its release (above), which needs to know whether it was held.
                     AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER -> {
                         val e = it.nativeKeyEvent
                         if (e.repeatCount == 0) {
                             okDown = true
                             okHeld = false
-                        } else if (okDown && !okHeld && (e.isLongPress || e.eventTime - e.downTime >= OK_HELD_MS) && canPause()) {
-                            // Only a hold that pauses counts: a slow press elsewhere still opens the list.
+                        } else if (okDown && !okHeld && (e.isLongPress || e.eventTime - e.downTime >= OK_HELD_MS)) {
                             okHeld = true
-                            toggle()
                         }
                         true
                     }
@@ -985,7 +983,7 @@ private class StreamClock {
     }
 }
 
-/** OK held pauses live: at the system's long press, as the cards' hold, or after this if a remote marks none. */
+/** OK held opens the channel list: at the system's long press, as the cards' hold, or after this if a remote marks none. */
 private const val OK_HELD_MS = 700L
 private const val SEEK_HELD_MS = 120_000L
 /** While a key is held, at most one step in this time. */
