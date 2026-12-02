@@ -156,7 +156,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
     if (_home) _rank();
   }
 
-  /// With WTW connected, has the server rank the catalog (it keeps a ranking for an hour, so this
+  /// With WTW connected, has the server rank the catalog (it keeps a ranking for a day, so this
   /// is cheap). A new ranking reloads the rows, quietly. A nicety: on failure Home keeps what it shows.
   Future<void> _rank() async {
     final wtw = services.wtw;

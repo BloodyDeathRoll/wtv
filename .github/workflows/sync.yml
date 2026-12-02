@@ -77,17 +77,40 @@ jobs:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
 
-      - name: WTW match
-        # Independent of the provider: runs even when an earlier step failed.
+      # WTW is read once a day (UTC): the first run of the day that reads it marks the day in the cache.
+      - name: Day
+        id: day
         if: ${{ !cancelled() }}
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: WTW read today?
+        id: wtw-today
+        if: ${{ !cancelled() }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .wtw-read
+          key: wtw-read-${{ steps.day.outputs.day }}
+          lookup-only: true
+
+      - name: WTW match
+        id: wtw
+        # Independent of the provider: runs even when an earlier step failed.
+        if: ${{ !cancelled() && steps.wtw-today.outputs.cache-hit != 'true' }}
         timeout-minutes: 3
         working-directory: server
-        run: node src/wtw-match.ts
+        run: node src/wtw-match.ts && mkdir -p ../.wtw-read && date -u > ../.wtw-read/at
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           WTW_SUPABASE_URL: ${{ secrets.WTW_SUPABASE_URL }}
           WTW_SUPABASE_ANON_KEY: ${{ secrets.WTW_SUPABASE_ANON_KEY }}
+
+      - name: Mark WTW read today
+        if: ${{ !cancelled() && steps.wtw.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .wtw-read
+          key: wtw-read-${{ steps.day.outputs.day }}
 
       - name: Report the failure as an issue
         if: failure()
