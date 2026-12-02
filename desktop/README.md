@@ -60,6 +60,12 @@ puts a `.deb` and an AppImage in `build/packages/`. It needs `docker`,
 - Builds go on a draft GitHub release, which only people with write access to
   the repository can see or download. A signed-out download of a draft's file was checked to fail
   (HTTP 404) on 2026-11-24.
+- **Each release** raises the build number in `pubspec.yaml` (`version: 0.1.0+1`
+  → `+2`, and `appBuild` in `lib/config.dart` with it). Once it is out, set the
+  `desktop` row of `app_versions` (version, the build number as `code`, and
+  `url` = `https://github.com/BloodyDeathRoll/wtv/releases/tag/<tag>`): Settings →
+  About → Check for updates compares its build number with that `code`.
+  Releases up to now all shipped as `0.1.0+1` (tag `desktop-v0.1.0`).
 
 ## Mac
 

@@ -285,6 +285,26 @@
       }
     }
   },
+  "updateCheck": "Check for updates",
+  "updateChecking": "Checking…",
+  "updateNone": "You have the newest version",
+  "updateOut": "Version {version} is out",
+  "@updateOut": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateNow": "Update",
+  "updateFailed": "Could not check: {reason}",
+  "@updateFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "edit": "Edit",
   "signOutWtw": "Disconnect WTW",
   "exitQuestion": "Exit the app?",

@@ -14,3 +14,6 @@ const googleClientSecret = String.fromEnvironment('GOOGLE_TV_CLIENT_SECRET');
 
 /// Shown in Settings → About. A test keeps it equal to the version in `pubspec.yaml`.
 const appVersion = '0.1.0';
+
+/// The build number after the `+` in `pubspec.yaml`: Check for updates compares it with the newest release's.
+const appBuild = 1;
