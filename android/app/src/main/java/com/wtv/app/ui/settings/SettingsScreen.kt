@@ -3,6 +3,8 @@ package com.wtv.app.ui.settings
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import com.wtv.app.BuildConfig
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
@@ -58,7 +60,9 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import com.wtv.app.ui.components.ChoiceChip
+import com.wtv.app.data.Release
 import com.wtv.app.data.Source
+import com.wtv.app.data.latestRelease
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.wtv.app.AppLanguage
@@ -160,6 +164,56 @@ private fun AboutSection() {
         Text(stringResource(R.string.about_tmdb), style = MaterialTheme.typography.bodyMedium, color = WtvColors.TextSecondary)
         Spacer(Modifier.height(8.dp))
         Text(stringResource(R.string.about_version, BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodyMedium, color = WtvColors.TextSecondary)
+        Spacer(Modifier.height(12.dp))
+        UpdateCheck()
+    }
+}
+
+/**
+ * Check for updates: the newest release the server lists (Android TV has no Play in-app updates). A newer one
+ * offers Update, which opens its store page.
+ */
+@Composable
+private fun UpdateCheck() {
+    val context = LocalContext.current
+    val app = context.applicationContext as WtvApplication
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var newer by remember { mutableStateOf<Release?>(null) }
+    val upToDate = stringResource(R.string.update_none)
+    val failed = stringResource(R.string.update_failed)
+    val out = stringResource(R.string.update_out)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val release = newer
+        if (release == null) {
+            Button(onClick = {
+                if (checking) return@Button
+                checking = true
+                status = null
+                scope.launch {
+                    try {
+                        val latest = latestRelease(app.http)
+                        if (latest != null && latest.code > BuildConfig.VERSION_CODE) newer = latest else status = upToDate
+                    } catch (e: ApiException) {
+                        status = failed.format(e.message)
+                    } finally {
+                        checking = false
+                    }
+                }
+            }) { Text(stringResource(R.string.update_check)) }
+        } else {
+            Button(onClick = {
+                // The TV's store opens the app's page, where Update is.
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    .onFailure { status = failed.format(it.message) }
+            }) { Text(stringResource(R.string.update_now)) }
+        }
+        val note = if (checking) stringResource(R.string.update_checking) else release?.let { out.format(it.version) } ?: status
+        note?.let {
+            Spacer(Modifier.width(16.dp))
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = WtvColors.TextSecondary)
+        }
     }
 }
 
