@@ -279,4 +279,75 @@ void main() {
     expect(services.wtw.email, isNull);
     expect(calls, contains('wtw.test/auth/v1/logout?scope=local'));
   });
+
+  test('the update check compares the build number of pubspec.yaml', () {
+    expect(File('pubspec.yaml').readAsStringSync(), contains('\nversion: $appVersion+$appBuild\n'));
+  });
+
+  group('Check for updates', () {
+    const release = 'app_versions?app=eq.desktop&select=version,code,url';
+    const page = 'https://github.com/BloodyDeathRoll/wtv/releases/tag/desktop-v0.2.0';
+
+    testWidgets('a newer release: Right from About reaches the button; the check offers Update', (tester) async {
+      await startApp(
+        tester,
+        rest: (read) => read == release
+            ? [
+                {'version': '0.2.0', 'code': appBuild + 1, 'url': page},
+              ]
+            : database(read),
+      );
+      await openSettings(tester);
+      await press(tester, LogicalKeyboardKey.arrowDown, times: 7);
+      expect(focused(tester, find.text(en.aboutTmdb)), isTrue);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(focused(tester, find.text(en.updateCheck)), isTrue);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(reads, contains(release));
+      expect(find.text(en.updateOut('0.2.0')), findsOneWidget);
+      // The same button, now Update: the focus stays on it.
+      expect(focused(tester, find.text(en.updateNow)), isTrue);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(focused(tester, find.text(en.aboutTmdb)), isTrue);
+    });
+
+    testWidgets('the same build: the newest version', (tester) async {
+      await startApp(
+        tester,
+        rest: (read) => read == release
+            ? [
+                {'version': appVersion, 'code': appBuild, 'url': page},
+              ]
+            : database(read),
+      );
+      await openSettings(tester);
+      await click(tester, find.text(en.updateCheck));
+      expect(find.text(en.updateNone), findsOneWidget);
+      expect(find.text(en.updateNow), findsNothing);
+    });
+
+    testWidgets('a release link that is not https is not opened, and says so', (tester) async {
+      await startApp(
+        tester,
+        rest: (read) => read == release
+            ? [
+                {'version': '0.2.0', 'code': appBuild + 1, 'url': 'file:///etc/passwd'},
+              ]
+            : database(read),
+      );
+      await openSettings(tester);
+      await click(tester, find.text(en.updateCheck));
+      await click(tester, find.text(en.updateNow));
+      expect(find.text(en.updateCannotOpen), findsOneWidget);
+    });
+
+    testWidgets('a failed check says why', (tester) async {
+      failing = ['app_versions?'];
+      await startApp(tester, rest: database);
+      await openSettings(tester);
+      await click(tester, find.text(en.updateCheck));
+      expect(find.text(en.updateFailed('Could not load app_versions (HTTP 500)')), findsOneWidget);
+      expect(find.text(en.updateCheck), findsOneWidget);
+    });
+  });
 }
