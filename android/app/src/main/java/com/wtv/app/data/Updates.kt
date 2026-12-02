@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONException
 
 /** The newest released version of an app, from the server's `app_versions`. */
 data class Release(val version: String, val code: Int, val url: String)
@@ -22,5 +23,19 @@ suspend fun latestRelease(http: OkHttpClient): Release? = withContext(Dispatcher
     } catch (e: java.io.IOException) {
         throw ApiException("No connection")
     }
-    JSONArray(text).optJSONObject(0)?.let { Release(it.getString("version"), it.getInt("code"), it.getString("url")) }
+    parseRelease(text)
 }
+
+/**
+ * The first row of the answer. Only a store or web link is kept: the link is opened as given. A page that is not
+ * the expected JSON (a captive portal's HTML) is a failed check, not a crash.
+ */
+internal fun parseRelease(text: String): Release? = try {
+    JSONArray(text).optJSONObject(0)?.let { Release(it.getString("version"), it.getInt("code"), it.getString("url")) }
+        ?.takeIf { it.url.startsWith("market://") || it.url.startsWith("https://") }
+} catch (e: JSONException) {
+    throw ApiException("Bad answer")
+}
+
+/** Newer than this build: `code` is numbered as the flavor's versionCode. */
+internal fun isNewer(release: Release?, versionCode: Int): Boolean = release != null && release.code > versionCode

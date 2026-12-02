@@ -62,6 +62,7 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import com.wtv.app.ui.components.ChoiceChip
 import com.wtv.app.data.Release
 import com.wtv.app.data.Source
+import com.wtv.app.data.isNewer
 import com.wtv.app.data.latestRelease
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -195,9 +196,9 @@ private fun UpdateCheck() {
                 scope.launch {
                     try {
                         val latest = latestRelease(app.http)
-                        if (latest != null && latest.code > BuildConfig.VERSION_CODE) newer = latest else status = upToDate
+                        if (isNewer(latest, BuildConfig.VERSION_CODE)) newer = latest else status = upToDate
                     } catch (e: ApiException) {
-                        status = failed.format(e.message)
+                        status = failed.format(e.message.orEmpty())
                     } finally {
                         checking = false
                     }
