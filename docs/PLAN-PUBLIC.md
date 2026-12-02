@@ -119,17 +119,17 @@ Goal 1; each issue's title carries its current id.
 
 ### Goal 2 — WTW on top
 
-Order: G2-6, then G2-1, G2-3, G2-2. G2-4 and G2-5 remove WTV's server-backed
-mode, which the split of 2026-11-30 keeps as the WTV app: they wait for a
-decision by Shahar.
+Order: G2-6, then G2-3 (the ranking reads its ratings), G2-1, G2-2. G2-4 and
+G2-5 remove WTV's server-backed mode, which the split of 2026-11-30 keeps as
+the WTV app: on hold since 2026-12-01, until Shahar decides.
 
 | Id | Work package |
 |---|---|
 | G2-1 | Ranking by TMDB key: `rank` and `wtw-scores` take keys sent by the TV, and the TV stores the scores. Recommended sort, Home picks and % match return |
 | G2-2 | Viewers also liked and Watch again, by TMDB key |
 | G2-3 | Ratings on the server by TMDB key, because the ranking reads them |
+| G2-6 | WTV Player: "Connect WTW" in Settings, under Playlists. One Google code; its ID token signs in to our server and to WTW (as WTV's sign-in already does). Both or neither: a failed WTW sign-in ends the server session at once, and a server session found without WTW is ended. Connected, the parts G1-10 hides come back; not connected (the default), G1-10 still hides them. "Disconnect WTW" signs out of both. The player flavor ships the Google and WTW keys again, from the same `local.properties` or CI secrets as WTV |
 | G2-4 | Move current testers' data (progress, watchlist, ratings, favourites, hidden channels) to the new keys; then remove today's server-backed mode from the app |
-| G2-6 | WTV Player: "Connect WTW" in Settings, under Playlists. One Google code; its ID token signs in to our server and to WTW (as WTV's sign-in already does). Connected, the parts G1-10 hides come back; "Disconnect WTW" signs out of both and hides them again. The player flavor gets the Google and WTW keys it left out in the split |
 | G2-5 | Retire the 4-hourly sync and the server's copy of the catalog; keep the TMDB cache. This deletes data: the issue lists what goes, and it runs only on Shahar's explicit go-ahead, and not while the desktop app still reads that copy (`docs/PLAN-DESKTOP.md`, section 5) |
 
 ## 5. Later
