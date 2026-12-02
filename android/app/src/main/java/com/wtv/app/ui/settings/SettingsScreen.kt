@@ -265,10 +265,12 @@ private fun AccountSection() {
     val wtwEmail = remember { app.wtw.email }
     // Connect WTW asks first: WTW is read-only for us, so nothing can check that the account exists.
     var confirmWtw by remember { mutableStateOf(false) }
-    // A WTW session left without a WTV one (an interrupted sign-out) is ended, not shown.
-    LaunchedEffect(Unit) { if (email == null && wtwEmail != null) app.wtw.signOut() }
-    // WTV Player (G2-6): one Google code connects both, so a server session without WTW (an interrupted connect) ends.
-    LaunchedEffect(Unit) { if (BuildConfig.PUBLIC && email != null && wtwEmail == null) app.session.signOut() }
+    LaunchedEffect(Unit) {
+        // A WTW session left without a WTV one (an interrupted sign-out) is ended, not shown.
+        if (email == null && wtwEmail != null) app.wtw.signOut()
+        // WTV Player (G2-6): one Google code connects both, so a server session without WTW (an interrupted connect) ends.
+        if (BuildConfig.PUBLIC && email != null && wtwEmail == null) app.session.signOut()
+    }
     var code by remember { mutableStateOf<GoogleSignIn.Code?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
