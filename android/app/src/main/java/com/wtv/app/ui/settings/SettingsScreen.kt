@@ -123,7 +123,7 @@ fun SettingsScreen(firstFocus: FocusRequester, providerFirst: Boolean = false, o
             }
         }
         Spacer(Modifier.height(32.dp))
-        // WTV has no playlists; the public player has no sign-in and no WTW.
+        // WTV has no playlists; the public player signs in only to connect WTW (G2-6).
         if (BuildConfig.PUBLIC) {
             PlaylistsSection(onAddPlaylist)
             Spacer(Modifier.height(32.dp))
@@ -364,7 +364,13 @@ private fun AccountSection() {
                             // One approval signs in to both: our server (for the ranking) and WTW.
                             start { token ->
                                 app.session.signInWithGoogle(token, link = false)
-                                app.wtw.signInWithGoogle(token, link = false)
+                                // Both or neither: a server session without WTW ends at once.
+                                try {
+                                    app.wtw.signInWithGoogle(token, link = false)
+                                } catch (e: ApiException) {
+                                    app.session.signOut()
+                                    throw e
+                                }
                             }
                         }
                     },
