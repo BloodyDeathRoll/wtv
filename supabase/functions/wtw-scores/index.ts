@@ -17,8 +17,8 @@ const MAX_TITLES = 40
 /** Calls to WTW at once, per request: WTW's own server, so kept small. */
 const PARALLEL = 6
 const CALL_TIMEOUT_MS = 20_000
-/** How long a WTW answer is kept (the migration's wtw_match reads the same window). */
-const KEEP_HOURS = 12
+/** How long a WTW answer is kept (the migration's wtw_match reads the same window): WTW is asked once a day. */
+const KEEP_HOURS = 24
 /** The token must outlive the calls with room to spare: below WTW's own refresh margin it would try to refresh. */
 const MIN_TOKEN_SECONDS = 150
 
@@ -67,10 +67,13 @@ Deno.serve(async req => {
         headers: { cookie }, signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
       })
       const answer = answerOf(res.status, await res.json().catch(() => null))
+      // A refused session says nothing of the title: asked again once connected again.
       if (res.status === 401) console.warn('[wtw-scores] WTW refused the session')
-      if (answer) asked.push({ kind: t.kind, tmdb_id: t.tmdb_id, answer })
+      // Any other failure counts as the day's call: kept as no score until tomorrow.
+      else asked.push({ kind: t.kind, tmdb_id: t.tmdb_id, answer: answer ?? { match: null } })
     } catch (err) {
-      console.warn(`[wtw-scores] ${type}:${t.tmdb_id} not asked:`, err instanceof Error ? err.message : err)
+      console.warn(`[wtw-scores] ${type}:${t.tmdb_id} not answered:`, err instanceof Error ? err.message : err)
+      asked.push({ kind: t.kind, tmdb_id: t.tmdb_id, answer: { match: null } })
     }
   })
   if (asked.length > 0) {

@@ -62,6 +62,7 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import com.wtv.app.ui.components.ChoiceChip
 import com.wtv.app.data.Release
 import com.wtv.app.data.Source
+import com.wtv.app.data.isNewer
 import com.wtv.app.data.latestRelease
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -127,12 +128,12 @@ fun SettingsScreen(firstFocus: FocusRequester, providerFirst: Boolean = false, o
             }
         }
         Spacer(Modifier.height(32.dp))
-        // WTV has no playlists; the public player has no sign-in and no WTW.
+        // WTV has no playlists; the public player signs in only to connect WTW (G2-6).
         if (BuildConfig.PUBLIC) {
             PlaylistsSection(onAddPlaylist)
-        } else {
-            AccountSection()
+            Spacer(Modifier.height(32.dp))
         }
+        AccountSection()
         Spacer(Modifier.height(32.dp))
         CategoriesSection()
         LiveSection()
@@ -184,6 +185,7 @@ private fun UpdateCheck() {
     val upToDate = stringResource(R.string.update_none)
     val failed = stringResource(R.string.update_failed)
     val out = stringResource(R.string.update_out)
+    val cannotOpen = stringResource(R.string.update_cannot_open)
     Row(verticalAlignment = Alignment.CenterVertically) {
         val release = newer
         if (release == null) {
@@ -194,9 +196,9 @@ private fun UpdateCheck() {
                 scope.launch {
                     try {
                         val latest = latestRelease(app.http)
-                        if (latest != null && latest.code > BuildConfig.VERSION_CODE) newer = latest else status = upToDate
+                        if (isNewer(latest, BuildConfig.VERSION_CODE)) newer = latest else status = upToDate
                     } catch (e: ApiException) {
-                        status = failed.format(e.message)
+                        status = failed.format(e.message.orEmpty())
                     } finally {
                         checking = false
                     }
@@ -204,12 +206,15 @@ private fun UpdateCheck() {
             }) { Text(stringResource(R.string.update_check)) }
         } else {
             Button(onClick = {
-                // The TV's store opens the app's page, where Update is.
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    .onFailure { status = failed.format(it.message) }
+                // The TV's store opens the app's page, where Update is; without a store app, its web page.
+                val web = "https://play.google.com/store/apps/details?id=${context.packageName}"
+                val opened = listOf(release.url, web).any { url ->
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+                }
+                if (!opened) status = cannotOpen
             }) { Text(stringResource(R.string.update_now)) }
         }
-        val note = if (checking) stringResource(R.string.update_checking) else release?.let { out.format(it.version) } ?: status
+        val note = if (checking) stringResource(R.string.update_checking) else status ?: release?.let { out.format(it.version) }
         note?.let {
             Spacer(Modifier.width(16.dp))
             Text(it, style = MaterialTheme.typography.bodyMedium, color = WtvColors.TextSecondary)
@@ -307,6 +312,7 @@ private fun LiveSection() {
  * WTW is a separate step, for people who already use WTW: signing in to WTW
  * with a new Google account would create a WTW account, and WTV never writes
  * to WTW. The page is rebuilt afterwards, so every screen reads as the new user.
+ * WTV Player has only Connect WTW (G2-6): one code signs in to both.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -318,8 +324,12 @@ private fun AccountSection() {
     val wtwEmail = remember { app.wtw.email }
     // Connect WTW asks first: WTW is read-only for us, so nothing can check that the account exists.
     var confirmWtw by remember { mutableStateOf(false) }
-    // A WTW session left without a WTV one (an interrupted sign-out) is ended, not shown.
-    LaunchedEffect(Unit) { if (email == null && wtwEmail != null) app.wtw.signOut() }
+    LaunchedEffect(Unit) {
+        // A WTW session left without a WTV one (an interrupted sign-out) is ended, not shown.
+        if (email == null && wtwEmail != null) app.wtw.signOut()
+        // WTV Player (G2-6): one Google code connects both, so a server session without WTW (an interrupted connect) ends.
+        if (BuildConfig.PUBLIC && email != null && wtwEmail == null) app.session.signOut()
+    }
     var code by remember { mutableStateOf<GoogleSignIn.Code?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
@@ -391,6 +401,48 @@ private fun AccountSection() {
                 },
                 modifier = Modifier.focusRequester(cancelFocus),
             ) { Text(stringResource(R.string.cancel)) }
+        }
+        return
+    }
+    if (BuildConfig.PUBLIC) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (email != null && wtwEmail != null) {
+                Note(stringResource(R.string.wtw_connected, wtwEmail))
+                Spacer(Modifier.width(24.dp))
+                Button(onClick = {
+                    scope.launch(NonCancellable) {
+                        app.session.signOut()
+                        app.wtw.signOut()
+                        (context as? Activity)?.recreate()
+                    }
+                }) { Text(stringResource(R.string.sign_out_wtw)) }
+            } else {
+                Button(
+                    onClick = {
+                        if (!confirmWtw) {
+                            confirmWtw = true
+                        } else {
+                            // One approval signs in to both: our server (for the ranking) and WTW.
+                            start { token ->
+                                app.session.signInWithGoogle(token, link = false)
+                                // Both or neither: a server session without WTW ends at once.
+                                try {
+                                    app.wtw.signInWithGoogle(token, link = false)
+                                } catch (e: ApiException) {
+                                    app.session.signOut()
+                                    throw e
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.focusRequester(startFocus),
+                ) { Text(stringResource(if (confirmWtw) R.string.connect_wtw_confirm else R.string.connect_wtw)) }
+                Spacer(Modifier.width(16.dp))
+                Column {
+                    Note(stringResource(R.string.connect_wtw_hint))
+                    error?.let { Note(stringResource(R.string.sign_in_failed, it)) }
+                }
+            }
         }
         return
     }

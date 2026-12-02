@@ -22,7 +22,10 @@ Two goals, in order:
   text and images, genres and cast (O1, decided 2026-11-30). Where no match is
   found, the provider's own text and images are shown.
 - **Goal 2 — the same, with WTW.** After Google sign-in the app adds the WTW
-  recommendations WTV has today.
+  recommendations WTV has today. Decided 2026-12-01: in WTV Player it is one
+  "Connect WTW" button in Settings. One Google code on the phone signs in to
+  both our server and WTW; there is never a second code. "Disconnect WTW" ends
+  both.
 
 Terms and rules:
 
@@ -33,7 +36,7 @@ Terms and rules:
   Player never shows it, and WTV never shows playlists.
 - The look, the player and Live TV stay as they are.
 - Google sign-in is in WTV's Settings only. WTV Player has none until
-  Goal 2.
+  Goal 2, and then only behind "Connect WTW" (G2-6).
 
 ## 2. Architecture
 
@@ -116,11 +119,16 @@ Goal 1; each issue's title carries its current id.
 
 ### Goal 2 — WTW on top
 
+Order: G2-6, then G2-3 (the ranking reads its ratings), G2-1, G2-2. G2-4 and
+G2-5 remove WTV's server-backed mode, which the split of 2026-11-30 keeps as
+the WTV app: on hold since 2026-12-01, until Shahar decides.
+
 | Id | Work package |
 |---|---|
 | G2-1 | Ranking by TMDB key: `rank` and `wtw-scores` take keys sent by the TV, and the TV stores the scores. Recommended sort, Home picks and % match return |
 | G2-2 | Viewers also liked and Watch again, by TMDB key |
 | G2-3 | Ratings on the server by TMDB key, because the ranking reads them |
+| G2-6 | WTV Player: "Connect WTW" in Settings, under Playlists. One Google code; its ID token signs in to our server and to WTW (as WTV's sign-in already does). Both or neither: a failed WTW sign-in ends the server session at once, and a server session found without WTW is ended. Connected, the parts G1-10 hides come back; not connected (the default), G1-10 still hides them. "Disconnect WTW" signs out of both. The player flavor ships the Google and WTW keys again, from the same `local.properties` or CI secrets as WTV |
 | G2-4 | Move current testers' data (progress, watchlist, ratings, favourites, hidden channels) to the new keys; then remove today's server-backed mode from the app |
 | G2-5 | Retire the 4-hourly sync and the server's copy of the catalog; keep the TMDB cache. This deletes data: the issue lists what goes, and it runs only on Shahar's explicit go-ahead, and not while the desktop app still reads that copy (`docs/PLAN-DESKTOP.md`, section 5) |
 
