@@ -131,6 +131,7 @@
   "updateNone": "מותקנת הגרסה החדשה ביותר",
   "updateOut": "גרסה {version} זמינה",
   "updateNow": "עדכון",
+  "updateCannotOpen": "לא ניתן לפתוח את דף הגרסה",
   "updateFailed": "הבדיקה נכשלה: {reason}",
   "edit": "עריכה",
   "signOutWtw": "ניתוק WTW",

@@ -326,6 +326,21 @@ void main() {
       expect(find.text(en.updateNow), findsNothing);
     });
 
+    testWidgets('a release link that is not https is not opened, and says so', (tester) async {
+      await startApp(
+        tester,
+        rest: (read) => read == release
+            ? [
+                {'version': '0.2.0', 'code': appBuild + 1, 'url': 'file:///etc/passwd'},
+              ]
+            : database(read),
+      );
+      await openSettings(tester);
+      await click(tester, find.text(en.updateCheck));
+      await click(tester, find.text(en.updateNow));
+      expect(find.text(en.updateCannotOpen), findsOneWidget);
+    });
+
     testWidgets('a failed check says why', (tester) async {
       failing = ['app_versions?'];
       await startApp(tester, rest: database);

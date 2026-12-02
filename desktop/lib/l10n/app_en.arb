@@ -297,6 +297,7 @@
     }
   },
   "updateNow": "Update",
+  "updateCannotOpen": "Could not open the release page",
   "updateFailed": "Could not check: {reason}",
   "@updateFailed": {
     "placeholders": {

@@ -676,6 +676,8 @@ class _AboutSectionState extends State<_AboutSection> {
   ({String version, int code, String url})? _newer;
   var _newest = false;
   String? _failure;
+  // The release page did not open: not an https link, or nothing on this computer opens links.
+  var _notOpened = false;
 
   @override
   void dispose() {
@@ -687,6 +689,7 @@ class _AboutSectionState extends State<_AboutSection> {
     if (_checking) return;
     setState(() {
       _checking = true;
+      _newer = null;
       _newest = false;
       _failure = null;
     });
@@ -694,11 +697,24 @@ class _AboutSectionState extends State<_AboutSection> {
       final latest = await services.catalog.latestRelease();
       if (!mounted) return;
       setState(() => latest != null && latest.code > appBuild ? _newer = latest : _newest = true);
-    } on Exception catch (e) {
+    } catch (e) {
+      // Also an odd row (a TypeError): a failed check, said as one.
       if (mounted) setState(() => _failure = '$e');
     } finally {
       if (mounted) setState(() => _checking = false);
     }
+  }
+
+  /// Opens the release page; only an https link, since the row's link is handed to the system as is.
+  Future<void> _open(String url) async {
+    final uri = Uri.tryParse(url);
+    var opened = false;
+    try {
+      opened = uri != null && uri.scheme == 'https' && await launchUrl(uri);
+    } catch (_) {
+      // No way to open links here: said below.
+    }
+    if (mounted) setState(() => _notOpened = !opened);
   }
 
   // The button is beside the version, not below it: Down on About stays, as on the page's last row.
@@ -720,6 +736,8 @@ class _AboutSectionState extends State<_AboutSection> {
     final newer = _newer;
     final note = _checking
         ? l.updateChecking
+        : _notOpened
+        ? l.updateCannotOpen
         : newer != null
         ? l.updateOut(newer.version)
         : _failure != null
@@ -754,7 +772,7 @@ class _AboutSectionState extends State<_AboutSection> {
                 newer == null
                     ? ActionButton(label: l.updateCheck, focusNode: _button, onPressed: _check)
                     // The release page: desktop builds are on a draft release, which the browser's GitHub sign-in opens.
-                    : ActionButton(label: l.updateNow, focusNode: _button, onPressed: () => launchUrl(Uri.parse(newer.url))),
+                    : ActionButton(label: l.updateNow, focusNode: _button, onPressed: () => _open(newer.url)),
                 if (note != null) Flexible(child: Text(note, style: secondary)),
               ],
             ),
