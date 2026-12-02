@@ -7,7 +7,7 @@
  *
  * Body: { wtw_token: string, force?: boolean }
  * Answer: { ranked, ratings, picks, fresh } — `fresh` when a ranking younger
- * than FRESH_MS was kept.
+ * than FRESH_MS was kept (then WTW is not called at all).
  */
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.49.4'
 import postgres from 'npm:postgres@3.4.5'
@@ -16,10 +16,11 @@ import { TASTE_FEATURE_VERSION } from '../_shared/wtw/features.ts'
 import { degree1Ids, getBoostEligibleIds, LINEAGE_COLUMNS, LINEAGE_TABLE, lineageCacheFromRows, type LineageCache, type LineageRecord } from '../_shared/wtw/lineage-boost.ts'
 import { scoreV2, vecKey } from '../_shared/wtw/step2.ts'
 import { reactionsByKey } from '../_shared/reactions.ts'
+import { claimsOf } from '../_shared/wtw/score-api.ts'
 import { picksFromPayloads, tasteVecsFromRows, trainingTitleIds, trainUserWeights } from '../_shared/wtw/taste-training.ts'
 
-/** A ranking younger than this is kept unless `force`. */
-const FRESH_MS = 60 * 60 * 1000
+/** A ranking younger than this is kept unless `force`: WTW is read at most once a day per user. */
+const FRESH_MS = 24 * 60 * 60 * 1000
 /** Even with `force`, a user is ranked at most this often (each run rewrites ~12k rows). */
 const MIN_INTERVAL_MS = 2 * 60 * 1000
 /** WTW reads in flight at once, per list of chunks. */
@@ -49,7 +50,16 @@ Deno.serve(async req => {
   if (wtvError || !wtvUser.user) return json({ error: 'Not signed in to WTV' }, 401)
   const userId = wtvUser.user.id
 
-  // WTW, read as the user. The token is checked before anything is answered.
+  // A ranking is kept only for the same WTW account. Checked by the token's own claims, before WTW is asked
+  // anything: a kept ranking answers without a call to WTW, and "fresh" tells nothing to a forged token.
+  const claimed = claimsOf(wtwToken)?.sub
+  const [run] = await sql`select ranked_at, wtw_user_id from public.ranking_runs where user_id = ${userId}`
+  if (run && claimed && run.wtw_user_id === claimed) {
+    const age = Date.now() - new Date(run.ranked_at).getTime()
+    if (age < MIN_INTERVAL_MS || (body?.force !== true && age < FRESH_MS)) return json({ fresh: true })
+  }
+
+  // WTW, read as the user. The token is checked before anything is read.
   const wtw = createClient(Deno.env.get('WTW_SUPABASE_URL')!, Deno.env.get('WTW_SUPABASE_ANON_KEY')!, {
     global: { headers: { Authorization: `Bearer ${wtwToken}` } },
     auth: { persistSession: false, autoRefreshToken: false },
@@ -62,21 +72,17 @@ Deno.serve(async req => {
   }
   const wtwUserId = wtwUser.user.id
 
-  // A ranking is kept only for the same WTW account.
-  const [run] = await sql`select ranked_at, wtw_user_id from public.ranking_runs where user_id = ${userId}`
-  if (run && run.wtw_user_id === wtwUserId) {
-    const age = Date.now() - new Date(run.ranked_at).getTime()
-    if (age < MIN_INTERVAL_MS || (body?.force !== true && age < FRESH_MS)) return json({ fresh: true })
-  }
-
   try {
     const dna = await readDna(wtw, wtwUserId)
     const picks = picksFromPayloads(await readPicks(wtw, wtwUserId))
-    // No ratings and no picks: nothing personal to rank by (P4-7 shows the plain lists).
+    // No ratings and no picks: nothing personal to rank by (P4-7 shows the plain lists). Noted, so WTW is
+    // asked again tomorrow, not on every Home.
     if (dna.signals.length === 0 && picks.length === 0) {
       await sql.begin(async tx => {
         await tx`delete from public.rankings where user_id = ${userId}`
         await tx`delete from public.ranking_runs where user_id = ${userId}`
+        await tx`insert into public.ranking_runs (user_id, ranked_at, wtw_user_id, titles, ratings, picks)
+          values (${userId}, now(), ${wtwUserId}, 0, 0, 0)`
       })
       return json({ ranked: 0, ratings: 0, picks: 0 })
     }
@@ -132,6 +138,11 @@ Deno.serve(async req => {
     return json({ ranked: titleIds.length, ratings: dna.signals.length, picks: picks.length })
   } catch (err) {
     console.error('[rank] failed:', err)
+    // A failed read counts as the day's too: the last ranking stays, and WTW is asked again tomorrow.
+    await sql`insert into public.ranking_runs (user_id, ranked_at, wtw_user_id, titles, ratings, picks)
+      values (${userId}, now(), ${wtwUserId}, 0, 0, 0)
+      on conflict (user_id) do update set ranked_at = excluded.ranked_at, wtw_user_id = excluded.wtw_user_id`
+      .catch(e => console.error('[rank] run not noted:', e))
     return json({ error: err instanceof Error ? err.message : String(err) }, 500)
   }
 })

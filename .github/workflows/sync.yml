@@ -82,7 +82,10 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 3
         working-directory: server
-        run: node src/wtw-match.ts
+        # WTW is read once a day: on the schedule, only in the run after midnight (UTC).
+        run: |
+          if [ "${{ github.event_name }}" = schedule ] && [ "$(date -u +%H)" -ge 4 ]; then echo "Not this run: once a day"; exit 0; fi
+          node src/wtw-match.ts
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}

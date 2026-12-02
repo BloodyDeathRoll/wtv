@@ -176,7 +176,7 @@ fun BrowseScreen(
     }
 
     // Home shows its rows at once; with WTW connected it then has the server rank,
-    // and reloads only when a new ranking was made (the server keeps one for an hour).
+    // and reloads only when a new ranking was made (the server keeps one for a day).
     if (source == BrowseSource.Home) {
         LaunchedEffect(Unit) {
             if (refreshRanking(app)) {
