@@ -102,9 +102,9 @@ import kotlinx.coroutines.delay
  * Pause: a short OK pauses the live picture, and the remote's play and pause
  * keys do too; OK held opens the channel list (decided 2026-12-02: the hold to
  * pause was not found). Where live cannot pause, a short OK shows the banner.
- * The picture is then behind live: the banner says how far and
- * stays while paused, OK plays and pauses, Left and Right step as in
- * catch-up, and Back returns to live. So does a step forward near live.
+ * The picture is then behind live: the banner says how far and stays while
+ * paused, OK plays and pauses, Left and Right step as in catch-up, and Back
+ * returns to live. So does a step forward near live.
  *
  * Media3 holds 50 s of a paused stream. Past what it holds, the picture comes
  * from the provider's archive of the channel, asked as a file of known length

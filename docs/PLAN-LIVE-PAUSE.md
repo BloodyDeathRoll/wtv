@@ -196,7 +196,8 @@ run each.
     agree, so the archive keeps positions from its start.
 - **The TV remote** (GOTV RCU, key map `Vendor_0525_Product_0001.kl`) has no
   play or pause key: the D-pad, OK, Back, Home, volume, channel up and down,
-  and the numbers. So O1: a pause is OK held.
+  and the numbers. So O1: a pause is OK held (changed on 2026-12-02 to a short
+  OK; see O1 in section 3).
 
 What this settles for the TV app: a pause holds 50 s in Media3, about as
 long as mpv's memory held (62 s); past that, channels with an archive play on
